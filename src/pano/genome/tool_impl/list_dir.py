@@ -1,16 +1,31 @@
-"""list_dir tool — list directory contents."""
+"""list_dir tool — list directory contents with modified time info."""
 
 from __future__ import annotations
+
+from datetime import datetime
 
 from pano.genome.tool_impl.base import ToolResult, validate_path_in_workspace
 
 
 def _human_size(size: int) -> str:
-    for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024:
-            return f"{size:.0f}{unit}" if unit == "B" else f"{size:.1f}{unit}"
-        size /= 1024
-    return f"{size:.1f}TB"
+    """Convert bytes to human-readable format (B/KB/MB only).
+    
+    Thresholds:
+    - < 1024 bytes: "X B"
+    - >= 1024 and < 1024^2: "X.X KB"
+    - >= 1024^2: "X.X MB"
+    - Never show GB+ to avoid excessive output volume
+    """
+    if size < 1024:
+        return f"{size:.0f} B"
+    size /= 1024
+    if size < 1024:
+        return f"{size:.1f} KB"
+    size /= 1024
+    if size < 1024:
+        return f"{size:.1f} MB"
+    # Cap at MB to prevent context overflow from large files
+    return f"{size:.1f} MB+"
 
 
 async def list_dir_tool(
@@ -38,7 +53,9 @@ async def list_dir_tool(
                 entries.append(f"  [DIR]  {item.name}/")
             else:
                 size = item.stat().st_size
-                entries.append(f"  [FILE] {item.name} ({_human_size(size)})")
+                mtime_dt = datetime.fromtimestamp(item.stat().st_mtime)
+                mtime_str = mtime_dt.strftime("%Y-%m-%d %H:%M")
+                entries.append(f"  [FILE] {item.name} ({_human_size(size)})  修改于 {mtime_str}")
     except OSError as e:
         return ToolResult(success=False, error=str(e))
 
