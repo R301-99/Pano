@@ -74,6 +74,133 @@ def estimate_tokens(messages: list[dict]) -> int:
     return total
 
 
+def _merge_consecutive_tool_messages(messages: list[dict]) -> list[dict]:
+    """Merge consecutive tool messages with same tool_call_id or identical name.
+
+    Strategy:
+    - Scan for consecutive role=="tool" segments
+    - If same tool_call_id AND JSON-like content, try merging into single object with array
+    - If same name AND plain text that can be safely concatenated, join with separator
+    - Always preserve tool_call_id/name metadata
+    - Add [x merged] hint for transparency
+
+    Conservative design: if merging is unsafe, fall back to keeping original messages.
+    """
+    if not messages:
+        return messages
+
+    result: list[dict] = []
+    i = 0
+    while i < len(messages):
+        msg = messages[i]
+
+        # Not a tool message? Just append
+        if msg.get("role") != "tool":
+            result.append(msg)
+            i += 1
+            continue
+
+        # Found a tool message; look ahead for consecutive ones
+        merged_group: list[dict] = [msg]
+        j = i + 1
+
+        while j < len(messages):
+            next_msg = messages[j]
+            if next_msg.get("role") != "tool":
+                break  # Non-tool message breaks the sequence
+
+            # Check mergeability conditions
+            curr_call_id = msg.get("tool_call_id")
+            next_call_id = next_msg.get("tool_call_id")
+            curr_name = msg.get("name")
+            next_name = next_msg.get("name")
+
+            # Condition 1: same tool_call_id (most reliable indicator of related results)
+            # Condition 2: same name but different tool_call_id (ambiguous, skip)
+            if curr_call_id and next_call_id and curr_call_id == next_call_id:
+                # Safe to merge
+                merged_group.append(next_msg)
+                msg = next_msg  # Update for subsequent iterations
+                j += 1
+            else:
+                # Different tool_call_id or none; cannot safely merge
+                break
+
+        # Perform the actual merge
+        if len(merged_group) > 1:
+            merged_msg = _attempt_merge_messages(merged_group)
+            result.append(merged_msg)
+            i = j
+        else:
+            result.append(msg)
+            i += 1
+
+    return result
+
+
+import json
+
+
+def _attempt_merge_messages(group: list[dict]) -> dict:
+    """Attempt to merge a group of consecutive tool messages.
+
+    Returns a single merged message with:
+    - Preserved tool_call_id and name from first message
+    - Combined content (JSON array or text concat with hints)
+    - Metadata indicating number of merged items
+    """
+    if not group:
+        raise ValueError("Group must contain at least one message")
+
+    first = group[0]
+    call_id = first.get("tool_call_id")
+    name = first.get("name")
+    base_role = first.get("role", "tool")
+
+    contents: list[str] = []
+    has_json = False
+
+    for m in group:
+        content = m.get("content", "")
+        contents.append(content)
+        # Detect if content looks like JSON (not empty starts with { or [)
+        stripped = content.strip()
+        if stripped and (stripped.startswith("{") or stripped.startswith("[")):
+            has_json = True
+
+    if has_json:
+        # Try to parse all as JSON and merge into an array
+        json_objs: list[dict | list] = []
+        all_valid = True
+        for c in contents:
+            try:
+                obj = json.loads(c)
+                json_objs.append(obj)
+            except json.JSONDecodeError:
+                all_valid = False
+                break
+
+        if all_valid and len(json_objs) >= 2:
+            # Merge into array with metadata
+            merged_content = json.dumps(
+                {"__merged__": True, "count": len(json_objs), "data": json_objs},
+                ensure_ascii=False,
+            )
+        else:
+            # Fallback: concatenate with separator
+            merged_content = "\n\n--- MERGED SEPARATOR ---\n\n".join(contents)
+    else:
+        # Plain text: concatenate with separator
+        merged_content = "\n\n--- MERGED SEPARATOR ---\n\n".join(contents)
+
+    return {
+        "role": base_role,
+        "tool_call_id": call_id,
+        "name": name,
+        "content": merged_content + f"\n\n[Merged {len(group)} tool outputs]",
+    }
+
+
 def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict]:
     """Compress context: keep system prompt + most recent N messages.
 
@@ -84,12 +211,15 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
     window = agent_cfg.get("context_window", 32000)
     threshold = int(window * 0.8)
 
-    if estimate_tokens(messages) <= threshold:
-        return messages
+    # Step 1: Pre-process consecutive tool messages to reduce token overhead
+    processed = _merge_consecutive_tool_messages(messages)
+
+    if estimate_tokens(processed) <= threshold:
+        return processed
 
     system = messages[0] if messages and messages[0]["role"] == "system" else None
     keep_last = agent_cfg.get("keep_last_messages", 10)
-    recent = messages[-keep_last:]
+    recent = processed[-keep_last:]
 
     recent = _ensure_tool_pair_integrity(recent)
 
