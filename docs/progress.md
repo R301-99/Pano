@@ -86,3 +86,59 @@
 - `./pano log` → 显示 4 条进化记录 (3✗ 1✓) ✓
 - `uv run pytest` → 47 passed ✓
 - `uv run ruff check` → 0 errors ✓
+
+---
+
+### M3.1：增强进化机制 + 多模型支持
+
+**Sprint 状态**：✅ 完成
+
+**目标**：提升进化成功率，降低成本，增强 LLM 自我认知
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| 多轮进化 | ✅ | 失败后不立即回滚，给 agent 最多 3 次修复机会 |
+| 错误反馈 | ✅ | 将 pytest 错误和违规信息反馈给 agent 用于修复 |
+| 多模型支持 | ✅ | qwen-flash/qwen-plus/deepseek/kimi 四种预设 |
+| 默认模型切换 | ✅ | qwen-plus → qwen3.5-flash（成本降低 80%+） |
+| 自我认知 prompt | ✅ | 完整告知 LLM：你是谁、你在做什么、你的宪法、你的代码结构 |
+| CLI --model | ✅ | work 和 evolve 命令均支持 --model 切换 |
+| constitution 拆分 | ✅ | check_quick（快速：pytest+保护区）+ check_self（慢：自检） |
+
+**验收**：
+- `./pano work "greet函数" --model qwen-flash` → 正常完成 ✓
+- `./pano evolve --hint "添加日志功能"` → gen5 成功（qwen3.5-flash）✓
+- `./pano log` → 5 条记录（3✗ 2✓），attempt 信息正确 ✓
+- `uv run pytest` → 52 passed ✓
+- `uv run ruff check` → 0 errors ✓
+
+---
+
+## Seed 实验总结
+
+**状态**：✅ 完成（M1 + M2 + M3 + M3.1）
+
+### 实验结论
+
+1. **手写 async loop + LiteLLM + MACS 工具层**的技术路线完全可行
+2. **4 条铁律宪法**有效保护了系统稳定性——坏的进化被自动回滚
+3. **自我认知 prompt**显著提升进化质量——LLM 知道自己在改自己的代码
+4. **多轮修复**比单次回滚更实用——允许 agent 从错误中学习
+5. **低成本模型**（qwen3.5-flash）在进化任务上表现足够好
+
+### 如何查看产品效果
+
+```bash
+./pano --version           # 版本确认
+./pano work "任意任务"     # 执行编程任务
+./pano evolve              # 触发一次无提示自主进化
+./pano evolve --hint "..."  # 带提示的定向进化
+./pano log                  # 查看进化历史
+git log --oneline           # 查看完整 commit 历史（含进化 commit）
+cat logs/evolution.jsonl    # 详细进化记录
+ls logs/runs/               # 工作日志
+```
+
+### 后续方向
+
+见 `ideas.md` — "Phase 0 设计预想"

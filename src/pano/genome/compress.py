@@ -44,10 +44,11 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
     saved_tokens = before_tokens - after_tokens
     reduction_pct = (saved_tokens / before_tokens * 100) if before_tokens > 0 else 0
     original_content = result[1]["content"] if len(result) > 1 else ""
-    result[1]["content"] = (
-        f"{original_content} [Token 数对比：压缩前 {before_tokens} tokens → 压缩后 {after_tokens} tokens，"
-        f"节省 {saved_tokens} tokens ({reduction_pct:.1f}%)]"
+    stats = (
+        f"压缩前 {before_tokens} → 压缩后 {after_tokens}，"
+        f"节省 {saved_tokens} ({reduction_pct:.1f}%)"
     )
+    result[1]["content"] = f"{original_content} [Token: {stats}]"
 
     return result
 

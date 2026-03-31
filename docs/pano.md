@@ -192,7 +192,7 @@ pano/
 - 4 条铁律代码强制 + 5 条信条信任 LLM
 - 同一个 agent 既工作又进化（不区分 meta-agent）
 - 进化由人类触发，你的眼睛就是 benchmark
-- 默认模型：阿里云 Qwen 系列（qwen-turbo / qwen-plus）
+- 默认模型：阿里云 qwen3.5-flash（低成本），支持 qwen-plus / deepseek / kimi 切换
 
 ### 4.3 远方
 
@@ -287,6 +287,11 @@ Pano/
 | 2026-03-30 | 复用 MACS 工具层 | 纯函数零框架依赖；edit_file 三级匹配已实战验证 | TL 建议，Dx 批准 |
 | 2026-03-30 | 默认模型：阿里云 Qwen | DashScope + LiteLLM；成本低；tool calling 稳定 | Dx |
 | 2026-03-30 | seed-design.md v1.0 批准 | 正式技术设计方案 | Dx 批准 |
+| 2026-03-31 | Seed 实验完成 | M1+M2+M3+M3.1 全部验收通过 | TL 实施 |
+| 2026-03-31 | 默认模型切换：qwen3.5-flash | 成本降低 80%+，进化质量足够 | Dx 指示 |
+| 2026-03-31 | 多轮进化修复机制 | 失败不立即回滚，最多 3 次修复 | Dx 指示 |
+| 2026-03-31 | 自我认知 prompt | 完整告知 LLM 自身身份、代码结构、宪法 | Dx 指示，TL 实施 |
+| 2026-03-31 | 多模型预设支持 | deepseek/kimi/qwen 切换，CLI --model 参数 | Dx 指示 |
 
 ---
 
@@ -299,6 +304,22 @@ PydanticAI（v1.70.0）是 MACS 的核心框架，提供类型安全工具注册
 **未来引入的条件**：如果 agent 自己进化出"需要更强框架支撑"的需求（如多 agent 编排、结构化输出、类型安全工具注册），PydanticAI 可以无缝引入——它支持 LiteLLM 作为 model provider。这个决策本身也是进化的对象。
 
 详见 `docs/seed-design.md` §2.2。
+
+---
+
+## 九、Seed 后续：Phase 0 方向
+
+Seed 实验已完成。Phase 0 的规划将在下一轮讨论中敲定。
+
+初步方向（详见 `ideas.md`）：
+1. Docker 沙箱执行（隔离进化环境）
+2. 调用 Trace 分析驱动进化（分析失败模式自动生成 hint）
+3. 记忆架构进化（compress.py → 策略模式）
+4. 半自动评估体系（标准任务集 + 前后对比）
+5. 自动化进化调度（定时进化 + 人类审阅）
+6. 宪法渐进开放（先 config → cli → 最后 constitution）
+
+项目规划只包含**当前 + n+1** 两个 phase，设计文档只写当前 phase。
 
 ---
 

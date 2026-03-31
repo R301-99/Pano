@@ -1,60 +1,54 @@
 ---
-description: Pano 项目核心上下文 — 每次会话自动加载
+description: Pano 项目核心上下文（所有对话自动注入）
 globs:
 alwaysApply: true
 ---
 
-# Pano 项目上下文
+# Pano — 自进化 coding agent 系统
 
-## 项目定位
+## 当前状态
 
-Pano — 一个能自我进化的 coding agent 系统。
+**阶段**：Seed 实验已完成，准备进入 Phase 0 设计
+**最新验收**：52 tests passed, ruff clean, 5 generations (3✗ 2✓)
 
-- 设计导向：让 coding agent 合理地自进化
-- 产品目标：通用问题求解系统（远方灯塔，不指导当下架构）
-
-## 当前阶段
-
-Seed 实验阶段 — M1（项目骨架）开发中
-
-## 架构概览
+## 核心架构
 
 ```
-pano/src/pano/
+src/pano/
 ├── core/           ← 保护区（runner, evolver, constitution, git_ops）
-└── genome/         ← 进化对象（agent.py, tools.py, prompts.py, compress.py, tool_impl/）
+│   ├── runner.py      配置加载 + workspace 准备 + 运行日志
+│   ├── evolver.py     进化循环引擎（多轮修复，最多 3 次尝试）
+│   ├── constitution.py 4 条铁律（check_quick + check_self）
+│   └── git_ops.py     snapshot / commit / revert / diff
+├── genome/         ← 进化对象（agent 的全部"基因"）
+│   ├── agent.py       async agent loop
+│   ├── tools.py       工具 schema + dispatch
+│   ├── prompts.py     工作模式 + 进化模式提示词（含自我认知）
+│   ├── compress.py    上下文压缩
+│   ├── config.toml    运行参数
+│   └── tool_impl/     5 个纯函数工具（移植自 MACS）
+├── config.py       ← 配置（多模型预设：qwen-flash/deepseek/kimi）
+└── cli.py          ← Typer CLI（work/evolve/log + --model）
 ```
 
-技术栈：手写 async agent loop + LiteLLM + MACS 纯函数工具层
-默认模型：阿里云 Qwen 系列（DashScope）
+## 技术栈
 
-## 核心哲学
+手写 async agent loop + LiteLLM + MACS 纯函数工具层
+默认模型：dashscope/qwen3.5-flash（阿里云 DashScope）
+可切换：deepseek/deepseek-chat, moonshot/kimi-k2.5
 
-1. **完全掌控**：每行代码必须完全理解
-2. **先能跑，再能活**：先稳定种子，再引入进化
-3. **相信 LLM**：框架适度，不过度限定
-4. **确定性 > 提示词**：能用代码强制的不靠提示词
-5. **少即是多**：最小工具集起步
-6. **绝对灵活性**：不锁定远期规划
+## 进化机制
 
-## 进化宪法
+1. 读取 genome 源码 + 进化日志 + 工作日志
+2. Git snapshot
+3. 运行 agent（workspace = genome/）
+4. 快速检查（pytest + 保护区）→ 失败则反馈错误并重试
+5. 最多 3 次尝试后：通过 → commit，全部失败 → revert
 
-铁律（代码强制）：可回滚、能跑、能自检、不碰保护区
-信条（信任 LLM）：模块化、清晰、可扩展、可解释、每次只改一处
+## 项目文档
 
-## 工程纪律
-
-1. 讨论 → 设计审阅 → 开发 → 自测 → 验收，严格顺序，严禁交叉
-2. 每轮开发必须产出可运行的产品
-3. 调研前沿开源框架和经典实现
-4. 所有讨论精华持续维护在 docs/pano.md
-
-## 文档系统
-
-- `docs/pano.md` — 项目精华（索引中枢）
-- `docs/seed-design.md` — 种子设计方案
-- `docs/progress.md` — 项目进展
-- `docs/backlog.md` — 技术债务
-- `docs/ideas.md` — 讨论纪要
-- `docs/adr/` — 架构决策记录
-- `docs/docsofmacs/` — MACS 历史文档（只读参考）
+- `docs/pano.md` — 项目精华索引
+- `docs/seed-design.md` — Seed 技术设计方案
+- `docs/progress.md` — 进展追踪（唯一真相来源）
+- `docs/ideas.md` — 想法与前沿调研
+- `docs/backlog.md` — 待办追踪
