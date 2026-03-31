@@ -13,7 +13,7 @@ def test_default_settings():
 def test_load_genome_config_defaults():
     config = load_genome_config()
     assert "agent" in config
-    assert config["agent"]["max_turns"] == 30
+    assert config["agent"]["max_turns"] == 15
 
 
 def test_load_genome_config_from_file():

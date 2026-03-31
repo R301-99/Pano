@@ -77,6 +77,7 @@ def estimate_tokens(messages: list[dict]) -> int:
 def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict]:
     """Compress context: keep system prompt + most recent N messages.
 
+    Preserves tool_call/tool message pairs to avoid LLM API errors.
     Intentionally simple. This is a prime evolution target.
     """
     agent_cfg = config.get("agent", {})
@@ -90,6 +91,8 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
     keep_last = agent_cfg.get("keep_last_messages", 10)
     recent = messages[-keep_last:]
 
+    recent = _ensure_tool_pair_integrity(recent)
+
     result: list[dict] = []
     if system and system not in recent:
         result.append(system)
@@ -99,3 +102,22 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
     })
     result.extend(recent)
     return result
+
+
+def _ensure_tool_pair_integrity(messages: list[dict]) -> list[dict]:
+    """Ensure tool responses have their corresponding tool_call messages.
+
+    If the window starts with orphaned tool responses (no preceding
+    assistant message with tool_calls), drop them to avoid API errors.
+    """
+    if not messages:
+        return messages
+
+    first_valid = 0
+    for i, msg in enumerate(messages):
+        if msg.get("role") == "tool":
+            first_valid = i + 1
+        else:
+            break
+
+    return messages[first_valid:] if first_valid > 0 else messages
