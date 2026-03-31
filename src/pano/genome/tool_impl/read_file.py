@@ -38,6 +38,26 @@ async def read_file_tool(
     except UnicodeDecodeError:
         return ToolResult(success=False, error=f"文件编码不是 UTF-8：{path}")
 
+    # Auto-truncate large files to prevent context overflow
+    # Threshold: 200 lines → return first 195 lines + truncation hint
+    MAX_TRUNCATE_LINES = 200
+    if len(text.splitlines()) > MAX_TRUNCATE_LINES:
+        lines_count = len(text.splitlines())
+        if lines_count > MAX_TRUNCATE_LINES:
+            # Get first 195 lines with original line endings preserved
+            full_lines = text.splitlines(keepends=True)[:195]
+            # Strip trailing newlines from each line for numbering
+            stripped_lines = [line.rstrip('\r\n') for line in full_lines]
+            # Build numbered output with consistent format
+            numbered_lines = [f"{i + 1:6d}|{line}" for i, line in enumerate(stripped_lines)]
+            # Add truncation hint in machine-readable format
+            numbered_lines.append(f"[... truncated: {lines_count} lines total]")
+            return ToolResult(
+                success=True,
+                output="\n".join(numbered_lines),
+                metadata={"total_lines": lines_count, "shown_from": 1, "shown_to": 195, "truncated": True},
+            )
+    
     lines = text.splitlines(keepends=True)
     total = len(lines)
 
