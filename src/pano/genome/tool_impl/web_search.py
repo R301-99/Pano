@@ -11,7 +11,7 @@ def _search(query: str, max_results: int) -> list[dict]:
     """Run DuckDuckGo text search. Separated for testability."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        from duckduckgo_search import DDGS
+        from ddgs import DDGS
 
         return DDGS().text(query, max_results=max_results)
 
