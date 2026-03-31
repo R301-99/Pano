@@ -69,7 +69,11 @@ async def web_search_tool(
         results = _search(query, max_results)
     except ImportError:
         return ToolResult(
-            success=False, output="", error="ddgs 未安装 (pip install ddgs)"
+            success=False, output="", 
+            error=(
+                "ddgs 未安装。请运行 pip install ddgs 安装。\n"
+                "或者检查网络环境是否能访问 DuckDuckGo API。"
+            )
         )
     except Exception as e:
         return ToolResult(
@@ -77,7 +81,24 @@ async def web_search_tool(
         )
 
     if not results:
-        return ToolResult(success=True, output="未找到相关结果。")
+        # Provide actionable guidance for empty results
+        suggestions = []
+        query_stripped = query.strip()
+        if len(query_stripped) > 30:
+            suggestions.append('查询较长，尝试简化关键词（如去掉"最新"、"2024"等修饰词）')
+        if any(c in query for c in "？?"):
+            suggestions.append("避免使用问号等标点符号")
+        if len(set(query)) < len(query) * 0.3:
+            suggestions.append("输入可能重复过多，请精简内容")
+        
+        guidance = (
+            "\n\n💡 搜索建议：" + 
+            ("\n• ".join(suggestions) if suggestions else "尝试更简短或通用的关键词")
+        )
+        return ToolResult(
+            success=True, 
+            output=f"未找到相关结果。{guidance}"
+        )
 
     # Deduplicate by (title, url) to avoid duplicates after fallback
     seen = set()
