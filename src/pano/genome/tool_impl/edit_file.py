@@ -45,31 +45,77 @@ def _find_indent_tolerant_match(
     return positions
 
 
-def _find_most_similar_snippet(content: str, search: str) -> str:
+def _get_context_lines(content_lines: list[str], start_line: int, surrounding: int = 2) -> str:
+    """Get surrounding context lines with line numbers."""
+    total = len(content_lines)
+    first_line = max(0, start_line - surrounding)
+    last_line = min(total, start_line + surrounding)
+    
+    lines = []
+    if first_line > 0:
+        lines.append(f"    ... (第 {first_line} 行之前的省略)")
+    
+    for i in range(first_line, last_line):
+        # Show current matching line as-is, others indented
+        indent = "    *" if i == start_line else "    "
+        lines.append(f"{indent}{i + 1}: {content_lines[i].rstrip()}")
+    
+    if last_line < total:
+        lines.append(f"    ... (第 {last_line + 1} 行之后的省略)")
+    
+    return "\n".join(lines)
+
+
+def _find_most_similar_snippets(
+    content: str, search: str, top_n: int = 3
+) -> list[tuple[int, float, str]]:
+    """Find top-N most similar code snippets with position and similarity score.
+
+    Returns: List of (line_number, similarity_ratio, snippet_text)
+    """
     content_lines = content.splitlines()
     search_lines = search.splitlines()
     search_len = len(search_lines)
 
     if not content_lines or not search_lines:
-        return ""
+        return []
 
-    best_ratio = 0.0
-    best_snippet = ""
-    best_start = 0
+    candidates: list[tuple[float, int, str]] = []
 
     for i in range(max(1, len(content_lines) - search_len + 1)):
         window = content_lines[i : i + search_len]
         window_text = "\n".join(window)
         ratio = difflib.SequenceMatcher(None, search, window_text).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_snippet = window_text
-            best_start = i + 1
+        if ratio >= 0.3:  # Minimum threshold
+            candidates.append((ratio, i + 1, window_text))
 
-    if best_ratio < 0.3:
+    # Sort by similarity descending
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return [(pos, ratio, text) for ratio, pos, text in candidates[:top_n]]
+
+
+def _format_similarity_feedback(candidates: list[tuple[int, float, str]], search_len: int) -> str:
+    """Format top-N matches into a helpful error message."""
+    if not candidates:
         return ""
 
-    return f"第 {best_start} 行附近（相似度 {best_ratio:.0%}）:\n{best_snippet}"
+    lines = ["\n\n可能的候选（按相似度降序）:"]
+    
+    for idx, (start_line, ratio, snippet_text) in enumerate(candidates, 1):
+        lines.append(f"\n#{idx}. 第 {start_line} 行附近 (相似度 {ratio:.1%})")
+        lines.append("上下文:")
+        
+        # Split snippet back to lines for proper display
+        snippet_lines = snippet_text.splitlines()
+        if start_line <= 1:
+            lines.extend(f"    {i + 1}: {snippet_lines[i].rstrip()}" for i in range(len(snippet_lines)))
+        else:
+            for i in range(len(snippet_lines)):
+                actual_line = start_line - 1 + i
+                marker = "    *>" if actual_line == start_line - 1 else "    "
+                lines.append(f"{marker}{actual_line}: {snippet_lines[i].rstrip()}")
+    
+    return "\n".join(lines)
 
 
 async def edit_file_tool(
@@ -129,9 +175,20 @@ async def edit_file_tool(
 
         if line_positions:
             if len(line_positions) > 1:
+                context = "\n\n候选位置详情:\n"
+                for i, line_num in enumerate(line_positions[:5], 1):  # Show up to 5 candidates
+                    snippet_start = max(0, line_num - 3)
+                    snippet_end = min(len(content_lines), line_num + len(search_lines))
+                    lines_block = [f"第 {j+1} 行: {content_lines[j].rstrip()}" for j in range(snippet_start, snippet_end)]
+                    context += f"\n{i}. 第 {line_num} 行附近 (缩进容差匹配):\n"
+                    context += "\n".join(f"   {line}" for line in lines_block)
+                
+                if len(line_positions) > 5:
+                    context += f"\n... (还有 {len(line_positions) - 5} 个匹配未显示)"
+                
                 return ToolResult(
                     success=False,
-                    error=f"缩进容差匹配到 {len(line_positions)} 处，请提供更多上下文以唯一定位。",
+                    error=f"缩进容差匹配到 {len(line_positions)} 处，请提供更多上下文以唯一定位。{context}",
                 )
             start_line = line_positions[0]
             before = content_lines[:start_line]
@@ -154,18 +211,35 @@ async def edit_file_tool(
                 },
             )
 
-        # Level 3: failure with hint
-        similar = _find_most_similar_snippet(content, search)
-        hint = f"\n\n最相似的片段：\n{similar}" if similar else ""
+        # Level 3: failure with detailed hints
+        candidates = _find_most_similar_snippets(content, search)
+        if candidates:
+            hint = _format_similarity_feedback(candidates, len(search.splitlines()))
+        else:
+            hint = "\n未找到相似片段。请确保搜索文本完全正确。"
         return ToolResult(
             success=False,
             error=f"未找到匹配内容。请用 read_file 确认文件当前内容后重试。{hint}",
         )
 
     if len(positions) > 1:
+        # Initialize content_lines for multi-match error feedback
+        content_lines = content.splitlines()
+        
+        context = "\n\n候选位置详情:\n"
+        for i, line_num in enumerate(positions[:5], 1):  # Show up to 5 candidates
+            snippet_start = max(0, line_num - 3)
+            snippet_end = min(len(content_lines), line_num + len(search.splitlines()))
+            lines_block = [f"第 {j+1} 行: {content_lines[j].rstrip()}" for j in range(snippet_start, snippet_end)]
+            context += f"\n{i}. 第 {line_num} 行附近:\n"
+            context += "\n".join(f"   {line}" for line in lines_block)
+        
+        if len(positions) > 5:
+            context += f"\n... (还有 {len(positions) - 5} 个匹配未显示)"
+        
         return ToolResult(
             success=False,
-            error=f"精确匹配到 {len(positions)} 处，请提供更多上下文（前后几行）以唯一定位。",
+            error=f"精确匹配到 {len(positions)} 处，请提供更多上下文以唯一定位。{context}",
         )
 
     # Single exact match
