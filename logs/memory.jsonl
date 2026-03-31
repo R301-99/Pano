@@ -9,3 +9,4 @@
 {"timestamp": "2026-03-31T09:13:37.775090+00:00", "source": "evolve", "content": "Gen3 进化失败并回滚 | 目标: 改进 compress.py 的 token 估算准确性"}
 {"timestamp": "2026-03-31T09:16:49.350898+00:00", "source": "evolve", "content": "Gen4 进化失败并回滚 | 目标: 给 list_dir 工具添加文件大小的人类可读格式显示（如 1.2KB, 3.4MB）"}
 {"timestamp": "2026-03-31T09:20:23.607616+00:00", "source": "evolve", "content": "Gen5 进化失败并回滚 | 目标: 给 list_dir 工具的输出添加人类可读的文件大小格式（KB/MB），修改 tool_impl/list_dir.py"}
+{"timestamp": "2026-03-31T09:22:59.349880+00:00", "source": "evolve", "content": "Gen6 进化成功 | 目标: 改进 web_search 工具：当搜索无结果时自动尝试简化查询关键词重试一次 | 审阅: 改进稳健：新增智能 fallback 机制（stopword 简化 + 重试）显著提升 web_search 的鲁棒性；deduplication 防止重复结果 | 变更: src/pano/genome/tool_impl/web_search.py | 66 ++++++++++++++++++++++++++++++---\n 1 file changed, 61 i"}
