@@ -202,10 +202,18 @@ def chat(
                 console.print("[dim]Coder 接手...[/dim]")
                 from pano.core.runner import run_agent
 
+                coder_final: list[str] = []
+
+                def on_coder(text: str) -> None:
+                    coder_final.clear()
+                    coder_final.append(text)
+                    if text.startswith("  →"):
+                        console.print(f"[dim]{text}[/dim]")
+
                 result = await run_agent(
                     user_msg,
                     workspace=workspace,
-                    on_text=on_tool,
+                    on_text=on_coder,
                     model_preset=model,
                 )
                 output = result.get("output", "")
@@ -258,14 +266,26 @@ def chat(
 
 
 def _is_coding_request(text: str) -> bool:
-    """Heuristic: detect if user wants a coding task (→ Coder) vs conversation (→ Sage)."""
-    coding_signals = (
-        "写", "创建", "修改", "修复", "实现", "编写", "开发",
-        "write", "create", "fix", "implement", "build", "code",
-        "帮我", "生成", "添加", "删除", "重构",
-        "文件", "函数", "代码", "测试", "脚本",
+    """Heuristic: detect if user wants a coding task (→ Coder) vs conversation (→ Sage).
+
+    Uses verb+object patterns rather than single keywords to reduce false positives.
+    E.g. "我是测试用户" should NOT trigger, but "帮我写测试" should.
+    """
+    import re
+
+    action_patterns = (
+        r"(写|创建|修改|修复|实现|编写|开发|生成|添加|删除|重构).{0,4}"
+        r"(代码|文件|函数|类|模块|脚本|测试|功能|接口|页面)",
+        r"帮我.{0,6}(写|改|修|建|做|搞|弄|跑|装|删|搜|查|找)",
+        r"(write|create|fix|implement|build|generate|add|remove|refactor)\s",
+        r"(运行|执行|跑).{0,4}(命令|脚本|测试|程序)",
+        r"(读取?|打开|查看).{0,2}文件",
+        r"(搜索?|搜一下|查一下|上网|search).{0,6}(新闻|信息|资料|文档|最新)",
     )
-    return any(s in text.lower() for s in coding_signals)
+    for pat in action_patterns:
+        if re.search(pat, text, re.IGNORECASE):
+            return True
+    return False
 
 
 # ---- evolve ----
