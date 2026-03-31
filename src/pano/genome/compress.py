@@ -112,11 +112,7 @@ def _merge_consecutive_tool_messages(messages: list[dict]) -> list[dict]:
             # Check mergeability conditions
             curr_call_id = msg.get("tool_call_id")
             next_call_id = next_msg.get("tool_call_id")
-            curr_name = msg.get("name")
-            next_name = next_msg.get("name")
 
-            # Condition 1: same tool_call_id (most reliable indicator of related results)
-            # Condition 2: same name but different tool_call_id (ambiguous, skip)
             if curr_call_id and next_call_id and curr_call_id == next_call_id:
                 # Safe to merge
                 merged_group.append(next_msg)
@@ -136,9 +132,6 @@ def _merge_consecutive_tool_messages(messages: list[dict]) -> list[dict]:
             i += 1
 
     return result
-
-
-import json
 
 
 def _attempt_merge_messages(group: list[dict]) -> dict:
