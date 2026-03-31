@@ -205,11 +205,14 @@ async def apply_tweaks(
     """Apply reviewer's code tweaks using edit_file tool.
 
     File paths in tweaks are relative to genome/ (the workspace).
+    After applying, validates Python syntax of modified files.
     Returns (all_succeeded, list_of_error_messages).
     """
     from pano.genome.tool_impl.edit_file import edit_file_tool
 
     errors: list[str] = []
+    modified_files: list[str] = []
+
     for tweak in tweaks:
         file_path = tweak.get("file", "")
         search = tweak.get("search", "")
@@ -225,8 +228,28 @@ async def apply_tweaks(
         )
         if not result.success:
             errors.append(f"{file_path}: {result.error}")
+        else:
+            modified_files.append(file_path)
+
+    for fp in modified_files:
+        if fp.endswith(".py"):
+            syntax_err = _check_python_syntax(Path(workspace) / fp)
+            if syntax_err:
+                errors.append(f"{fp}: 语法错误 — {syntax_err}")
 
     return len(errors) == 0, errors
+
+
+def _check_python_syntax(filepath: Path) -> str | None:
+    """Compile a Python file to check for syntax errors. Returns error or None."""
+    try:
+        source = filepath.read_text(encoding="utf-8")
+        compile(source, str(filepath), "exec")
+        return None
+    except SyntaxError as e:
+        return f"line {e.lineno}: {e.msg}"
+    except Exception as e:
+        return str(e)
 
 
 def _normalize_genome_path(path: str) -> str:

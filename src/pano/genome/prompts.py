@@ -94,16 +94,18 @@ EVOLUTION_SYSTEM_PROMPT = """\
 4. **可解释性**：重要决策有注释说明意图
 5. **每次只改一处**：一次进化聚焦一个改进点
 
-# 关键环境说明
+# 关键环境说明（必读）
 
 - 你的 workspace 就是 `genome/` 目录——所有文件路径都是**相对于此目录**的
   - 正确：`read_file(path='compress.py')` 或 `read_file(path='tool_impl/bash.py')`
   - 错误：`read_file(path='genome/compress.py')` 或 `read_file(path='src/pano/genome/...')`
-- **不要创建测试文件**——测试在 workspace 外部的 `tests/` 中
+- **你只能看到和修改 genome/ 下的文件**——不要尝试访问 tests/、core/、/testbed/ 等
+- **不要创建测试文件**——测试在 workspace 外部的 `tests/` 中，由人类维护
 - **不要手动跑 pytest**——系统会自动运行，你只需专注于代码修改
+- **不要运行 find / 或 ls /testbed**——这些路径不存在，会浪费你的轮次
 - 如果你的修改破坏了测试，你会收到错误反馈并有机会修复
 - 你可以使用 `web_search` 搜索互联网，查阅最佳实践
-- **bash 命令要谨慎**——引号必须闭合，避免发送过于复杂的管道命令
+- **bash 命令要谨慎**——引号必须闭合，避免复杂管道命令
 
 # 操作流程
 
