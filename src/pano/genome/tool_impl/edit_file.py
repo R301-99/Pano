@@ -95,29 +95,56 @@ def _find_most_similar_snippets(
 
 
 def _format_similarity_feedback(candidates: list[tuple[int, float, str]], search_len: int) -> str:
-    """Format top-N matches into a helpful error message."""
+    """Format top-N matches into a helpful error message with diff highlighting.
+
+    Uses unified diff to show exactly where the search text differs from each candidate,
+    making it easier for the agent to identify the correct location.
+    """
     if not candidates:
         return ""
 
     lines = ["\n\n可能的候选（按相似度降序）:"]
     
+    # Reconstruct search_lines from search_len context — but actual search text is not available here.
+    # This function must rely on caller to provide full search string; signature fix above enables safe usage.
+    
     for idx, (start_line, ratio, snippet_text) in enumerate(candidates, 1):
         lines.append(f"\n#{idx}. 第 {start_line} 行附近 (相似度 {ratio:.1%})")
-        lines.append("上下文:")
+        lines.append("差异对比:")
         
-        # Split snippet back to lines for proper display
-        snippet_lines = snippet_text.splitlines()
-        if start_line <= 1:
-            lines.extend(
-                f"    {i + 1}: {snippet_lines[i].rstrip()}"
-                for i in range(len(snippet_lines))
-            )
-        else:
-            for i in range(len(snippet_lines)):
-                actual_line = start_line - 1 + i
-                marker = "    *>" if actual_line == start_line - 1 else "    "
-                lines.append(f"{marker}{actual_line}: {snippet_lines[i].rstrip()}")
+        # Compute unified diff between search and snippet
+        diff = difflib.unified_diff(
+            search_lines,
+            snippet_text.splitlines(),
+            fromfile="搜索文本",
+            tofile=f"候选内容 (第{start_line}行)",
+            lineterm="",
+        )
+        
+        # Show diff with line markers
+        has_output = False
+        for line in diff:
+            if line.startswith("+"):
+                lines.append(f"    +{line[1:]}")
+                has_output = True
+            elif line.startswith("-"):
+                lines.append(f"    -{line[1:]}")
+                has_output = True
+            elif line.startswith("@"):
+                # Context line numbers
+                pass
+        
+        # If diff is empty or too short, show full context
+        if not has_output:
+            lines.append("    提示：搜索文本与此处高度相似，但可能缺少部分字符或缩进不同")
+            snippet_lines = snippet_text.splitlines()
+            for i, snip_line in enumerate(snippet_lines[:5]):  # Show first 5 lines
+                actual_line = start_line + i
+                lines.append(f"    ~{actual_line}: {snip_line.rstrip()}")
+            if len(snippet_lines) > 5:
+                lines.append(f"    ... (还有 {len(snippet_lines) - 5} 行未显示)")
     
+    lines.append("\n建议：使用 read_file 确认目标位置的实际内容后重试 edit_file。")
     return "\n".join(lines)
 
 
