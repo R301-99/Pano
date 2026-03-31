@@ -1,3 +1,4 @@
 
 {"timestamp": "2026-03-31T11:19:21.964441+00:00", "source": "evolve", "content": "Gen1 进化失败并回滚 | 目标: 在 cli.py 的 chat 命令中，当 Chat Agent 回复时，实现逐字打印效果（每个字符间隔 10ms），让用户感受到流式输出"}
 {"timestamp": "2026-03-31T11:21:29.240955+00:00", "source": "evolve", "content": "Gen2 进化失败并回滚 | 目标: 在 cli.py 的 chat 函数中，当 action==respond 时，用 time.sleep 逐字打印 msg（每字符 10ms），替代一次性 co"}
+{"timestamp": "2026-03-31T11:22:06.992333+00:00", "source": "evolve", "content": "Gen3 进化失败并回滚 | 目标: 在 genome/config.toml 中添加一个新配置项 [chat] 区块，包含 stream_delay_ms = 10 和 stream_enable"}

@@ -216,17 +216,21 @@ async def _run_reviewer(
 
     diff_text = diff_from(snapshot_ref)
 
-    src_files_changed = [
-        f for f in changed_files_from(snapshot_ref)
-        if f.endswith(".py")
+    code_exts = (".py", ".toml", ".json", ".yaml", ".yml", ".cfg")
+    log_only_patterns = ("logs/", "memory.jsonl")
+    all_changed = changed_files_from(snapshot_ref)
+    substantive = [
+        f for f in all_changed
+        if any(f.endswith(ext) for ext in code_exts)
+        and not any(p in f for p in log_only_patterns)
     ]
-    if not src_files_changed:
+    if not substantive:
         if on_text:
             on_text("  [reviewer] 无实质性代码修改，自动 reject")
         return {
             "accepted": False,
             "verdict": "reject",
-            "reason": "Coder 未产生任何 .py 文件修改",
+            "reason": "Coder 未产生任何实质性文件修改",
         }
 
     if on_text:
