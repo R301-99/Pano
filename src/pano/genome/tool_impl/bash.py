@@ -30,7 +30,7 @@ async def bash_tool(
             success=False,
             error=(
                 f"命令 '{first_token}' 不在白名单中。"
-                f"允许：{', '.join(allowed_commands)}"
+                f"允许：{', '.join(sorted(allowed_commands))}"
             ),
         )
 
