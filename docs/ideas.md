@@ -1,0 +1,110 @@
+# Pano 点子与讨论记录
+
+**类型**：Living Document（讨论纪要，不是设计文档）
+**维护方式**：每次重要讨论后，记录新点子、分歧、待验证假设、被推迟但值得追踪的方向。
+
+---
+
+## 2026-03-30：第五轮 — PydanticAI 调研 + 正式方案
+
+### PydanticAI 调研要点
+
+1. **MACS 选用原因**：类型安全工具注册（@agent.tool + RunContext）、结构化输出验证（TaskPlan）、依赖注入（AgentDeps）、流式输出（run_stream）、history_processor 上下文压缩、多模型支持、Graph 图编排
+2. **LiteLLM 也有 tool calling**：OpenAI 格式统一 100+ 提供商；支持 parallel function calling；有 JSON schema 验证；但不提供类型推断和自动重试
+3. **关键差异**：PydanticAI 的价值在于把 Python 类型系统和 LLM 交互打通（函数签名 → 自动生成 schema，返回值 → 自动验证）；手写 loop 需要手动做这些，但代码完全显式
+4. **结论**：当前不用。PydanticAI 的抽象层（Agent 类、RunContext、ModelMessage、装饰器）会增加 LLM 修改自身代码时的认知负担。手写 loop 更透明、更可进化。但未来可以引入，LiteLLM 和 PydanticAI 兼容
+
+### 正式方案 vs 讨论稿的变化
+
+- 新增：PydanticAI 调研结论和对比分析（§2.2）
+- 新增：完整的 agent loop 代码示例（§4.1）
+- 新增：工具 schema + dispatch 完整实现（§4.2）
+- 新增：compress.py 完整实现 + "故意简陋"的设计意图说明（§4.3）
+- 新增：evolver.py 核心逻辑（§4.4）
+- 新增：constitution.py 铁律实现（§4.5）
+- 新增：CLI 设计（§7）
+- 新增：配置文件样例（§9）
+- 新增：自审视（§10）
+
+---
+
+## 2026-03-30：第四轮 — MACS 代码审阅与 Seed 设计修订
+
+### MACS 代码审阅关键发现
+
+1. **PydanticAI 耦合度比预想的深**：Agent/RunContext/capture_run_messages/UsageLimits/ModelMessage 贯穿整个系统。手写 loop 需要替换这些，但工具层完全独立。
+2. **工具实现是纯函数**：bash_tool/read_file_tool/write_file_tool/edit_file_tool 都是 `async def → ToolResult`，零框架依赖，可以原样移植。
+3. **edit_file 三级匹配非常成熟**：精确匹配 → 缩进容差 → 相似片段反馈，经过 L10 级别实战验证。
+4. **系统提示词工程量大**：意图判断、工作流程、核心纪律、重构标准流程、工作记忆——这些都是实战打磨出来的，值得参考。
+5. **CompactionProcessor 与 PydanticAI 深度耦合**：依赖 ModelMessage/ModelRequest/ModelResponse 类型系统。Pano 需要自己实现压缩，但可以参考策略。
+6. **AgentRunner 698 行**：包含工具注册、门控、lint 检查、后置验证、续跑等。Pano 的 agent loop 目标 ~30 行核心，其余能力由 agent 自己进化出来。
+
+### Dx 反馈要点
+
+1. **初始能力不能过弱**：seed 应该是基本可用的 coding agent，不是玩具
+2. **跨版本记忆**：进化日志（evolution.jsonl）解决失忆问题
+3. **实验心态**：这是正式阶段前的实验，为后续开发积累经验
+
+### 设计修订
+
+- 新增：直接复用 MACS 工具实现层（tool_impl/ 目录）
+- 新增：进化日志（logs/evolution.jsonl）作为跨版本记忆
+- 新增：list_dir 工具（MACS 有，之前漏了）
+- 调整：genome/ 初始结构增加 tool_impl/ 子目录（存放移植的工具）
+
+---
+
+## 2026-03-30：第三轮 — 认知修正与播种讨论
+
+### Dx 的关键修正
+
+1. **设计导向 ≠ 产品目标**：问题求解是远方灯塔，自进化 coding agent 才是当下要做的工程
+2. **相信 LLM**：不要过度限定，不要过度依赖指标。初期你的眼睛就是 benchmark
+3. **不锁定未来**：阶段规划不是现阶段能敲定的，保证绝对灵活性
+4. **宪法可修宪**：铁律是暂时保护，不是永久枷锁
+5. **复杂度是进化的前提问题**：模块化/清晰/可扩展/可解释不是审美，是 LLM 能否理解和修改代码的前提
+
+### TL 的设计判断
+
+1. **手写 loop 而非框架**：agent 要改自己的代码，代码越简单越好改。PydanticAI 的抽象增加了 LLM 理解自身的认知负担
+2. **genome/ 不预设结构**：让 agent 自己决定如何组织代码。结构本身也是进化对象
+3. **铁律极少（4条）**：可回滚、能跑、能自检、不碰保护区。其余信任 LLM
+4. **不区分 meta-agent**：SICA 验证了同一个 agent 既工作又进化的路线
+5. **LiteLLM 做 API 统一**：不侵入 agent 逻辑，换掉只需改一个函数
+
+### 业界参考新增
+
+| 项目 | 发现 |
+|------|------|
+| A-Evolve (2026.3) | Agent Workspace 结构（manifest + prompts + skills + tools + memory）；Mutation Engine 直接修改文件；git-tag 每次变异 |
+| SICA | 同一个 agent 既执行任务又改自己；17-53% 性能提升 |
+| Geneclaw | 5 层 Gatekeeper；append-only JSONL 审计；dry-run 默认 |
+| SMAS 架构 | Lyapunov 稳定性约束防止修改发散；原子性应用 + 审计 |
+| 40 行 agent loop | 手写 while 循环覆盖 80% 生产 agent 场景 |
+
+---
+
+## 2026-03-30：项目启动讨论
+
+### 关键洞察
+
+1. **Coding 能力 ≈ 自改进能力**：DGM 在 SWE-bench 上从 20% 到 50%
+2. **每次只改一处**比一次改十处可靠得多
+3. **最终最好的 agent 的进化路径上有两次性能下降**——hill-climbing 不够
+4. **规范而非实现才是稳定的工件**
+5. **自进化三难困境**：隔离系统不可能同时持续进化 + 完全隔离 + 安全不变
+
+### 从 MACS 继承的核心经验
+
+- 确定性 Middleware 比提示词可靠 100 倍
+- tool_call/tool_return 配对切分是上下文压缩的隐蔽地雷
+- edit_file 三级匹配将 token 消耗降低 60-80%
+- 基建必须先于业务
+- 4 工具起步，评测驱动扩展
+
+### 被推迟的方向
+
+- **存档树 / MAP-Elites**：生长阶段再考虑
+- **Docker 沙箱**：subprocess 起步，需要时再引入
+- **多模态能力**：当前聚焦文本/代码
+- **自动进化循环**：初期人类触发，后续再自动化

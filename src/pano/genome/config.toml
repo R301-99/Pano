@@ -1,0 +1,16 @@
+[agent]
+max_turns = 30
+context_window = 32000
+keep_last_messages = 10
+
+[tools]
+allowed_commands = [
+    "python", "cat", "ls", "echo", "pip", "pytest", "git",
+    "grep", "head", "tail", "wc", "find", "sort", "diff",
+    "rm", "mkdir", "cp", "mv", "touch", "chmod",
+]
+command_timeout = 30
+
+[evolution]
+recent_log_count = 5
+recent_work_log_count = 3

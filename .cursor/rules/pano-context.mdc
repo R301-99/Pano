@@ -1,0 +1,60 @@
+---
+description: Pano 项目核心上下文 — 每次会话自动加载
+globs:
+alwaysApply: true
+---
+
+# Pano 项目上下文
+
+## 项目定位
+
+Pano — 一个能自我进化的 coding agent 系统。
+
+- 设计导向：让 coding agent 合理地自进化
+- 产品目标：通用问题求解系统（远方灯塔，不指导当下架构）
+
+## 当前阶段
+
+Seed 实验阶段 — M1（项目骨架）开发中
+
+## 架构概览
+
+```
+pano/src/pano/
+├── core/           ← 保护区（runner, evolver, constitution, git_ops）
+└── genome/         ← 进化对象（agent.py, tools.py, prompts.py, compress.py, tool_impl/）
+```
+
+技术栈：手写 async agent loop + LiteLLM + MACS 纯函数工具层
+默认模型：阿里云 Qwen 系列（DashScope）
+
+## 核心哲学
+
+1. **完全掌控**：每行代码必须完全理解
+2. **先能跑，再能活**：先稳定种子，再引入进化
+3. **相信 LLM**：框架适度，不过度限定
+4. **确定性 > 提示词**：能用代码强制的不靠提示词
+5. **少即是多**：最小工具集起步
+6. **绝对灵活性**：不锁定远期规划
+
+## 进化宪法
+
+铁律（代码强制）：可回滚、能跑、能自检、不碰保护区
+信条（信任 LLM）：模块化、清晰、可扩展、可解释、每次只改一处
+
+## 工程纪律
+
+1. 讨论 → 设计审阅 → 开发 → 自测 → 验收，严格顺序，严禁交叉
+2. 每轮开发必须产出可运行的产品
+3. 调研前沿开源框架和经典实现
+4. 所有讨论精华持续维护在 docs/pano.md
+
+## 文档系统
+
+- `docs/pano.md` — 项目精华（索引中枢）
+- `docs/seed-design.md` — 种子设计方案
+- `docs/progress.md` — 项目进展
+- `docs/backlog.md` — 技术债务
+- `docs/ideas.md` — 讨论纪要
+- `docs/adr/` — 架构决策记录
+- `docs/docsofmacs/` — MACS 历史文档（只读参考）

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Convenience wrapper — runs pano via the project's venv.
+# Usage: ./pano work "task" | ./pano evolve --hint "..." | ./pano log
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$SCRIPT_DIR/.venv/bin/pano" "$@"
