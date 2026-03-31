@@ -1,4 +1,10 @@
-"""Pano configuration — pydantic-settings for .env, tomllib for config.toml."""
+"""Pano configuration — pydantic-settings for .env, tomllib for config.toml.
+
+Supports multiple LLM providers:
+  - dashscope/qwen3.5-flash (default, cheapest with existing key)
+  - deepseek/deepseek-chat  (needs PANO_DEEPSEEK_KEY)
+  - moonshot/kimi-k2.5      (needs PANO_MOONSHOT_KEY)
+"""
 
 from __future__ import annotations
 
@@ -8,15 +14,60 @@ from typing import Any
 
 from pydantic_settings import BaseSettings
 
+MODEL_PRESETS: dict[str, dict[str, str]] = {
+    "qwen-flash": {
+        "model": "dashscope/qwen3.5-flash",
+        "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "key_field": "api_key",
+    },
+    "qwen-plus": {
+        "model": "dashscope/qwen-plus",
+        "api_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "key_field": "api_key",
+    },
+    "deepseek": {
+        "model": "deepseek/deepseek-chat",
+        "api_base": "https://api.deepseek.com",
+        "key_field": "deepseek_key",
+    },
+    "kimi": {
+        "model": "moonshot/kimi-k2.5",
+        "api_base": "https://api.moonshot.cn/v1",
+        "key_field": "moonshot_key",
+    },
+}
+
 
 class PanoSettings(BaseSettings):
     """Environment-level settings (secrets, model selection). Loaded from .env."""
 
-    model_config = {"env_prefix": "PANO_", "env_file": ".env", "env_file_encoding": "utf-8"}
+    model_config = {
+        "env_prefix": "PANO_",
+        "env_file": ".env",
+        "env_file_encoding": "utf-8",
+    }
 
     api_key: str = ""
-    model: str = "openai/qwen-plus"
+    model: str = "dashscope/qwen3.5-flash"
     api_base: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+    deepseek_key: str = ""
+    moonshot_key: str = ""
+
+    def resolve_model(self, preset_name: str = "") -> dict[str, str]:
+        """Resolve a model preset or raw model string to {model, api_base, api_key}."""
+        if preset_name and preset_name in MODEL_PRESETS:
+            p = MODEL_PRESETS[preset_name]
+            return {
+                "model": p["model"],
+                "api_base": p["api_base"],
+                "api_key": getattr(self, p["key_field"]),
+            }
+        return {
+            "model": self.model,
+            "api_base": self.api_base,
+            "api_key": self.api_key,
+        }
 
 
 def load_genome_config(config_path: Path | None = None) -> dict[str, Any]:
@@ -36,6 +87,7 @@ def load_genome_config(config_path: Path | None = None) -> dict[str, Any]:
             "command_timeout": 30,
         },
         "evolution": {
+            "max_attempts": 3,
             "recent_log_count": 5,
             "recent_work_log_count": 3,
         },

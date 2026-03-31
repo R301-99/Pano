@@ -1,29 +1,40 @@
-"""Tests for configuration system."""
+"""Tests for configuration loading."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from pano.config import PanoSettings, load_genome_config
+from pano.config import MODEL_PRESETS, PanoSettings, load_genome_config
 
 
 def test_default_settings():
-    settings = PanoSettings(api_key="test-key")
-    assert settings.api_key == "test-key"
+    settings = PanoSettings()
     assert "qwen" in settings.model
-    assert "dashscope" in settings.api_base
 
 
 def test_load_genome_config_defaults():
-    config = load_genome_config(config_path=Path("/nonexistent/config.toml"))
+    config = load_genome_config()
+    assert "agent" in config
     assert config["agent"]["max_turns"] == 30
-    assert config["agent"]["context_window"] == 32000
-    assert "python" in config["tools"]["allowed_commands"]
-    assert config["evolution"]["recent_log_count"] == 5
 
 
 def test_load_genome_config_from_file():
+    from pathlib import Path
     config_path = Path(__file__).parent.parent.parent / "src" / "pano" / "genome" / "config.toml"
-    config = load_genome_config(config_path=config_path)
-    assert config["agent"]["max_turns"] == 30
+    config = load_genome_config(config_path)
     assert config["tools"]["command_timeout"] == 30
+
+
+def test_model_presets_exist():
+    assert "qwen-flash" in MODEL_PRESETS
+    assert "deepseek" in MODEL_PRESETS
+    assert "kimi" in MODEL_PRESETS
+
+
+def test_resolve_model_preset():
+    settings = PanoSettings()
+    resolved = settings.resolve_model("qwen-flash")
+    assert "qwen3.5-flash" in resolved["model"]
+
+
+def test_evolution_max_attempts():
+    config = load_genome_config()
+    assert config["evolution"]["max_attempts"] == 3

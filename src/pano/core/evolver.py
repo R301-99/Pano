@@ -2,11 +2,12 @@
 
 Flow:
 1. Read genome source + evolution log + work logs → build context
-2. Git snapshot (for rollback)
+2. Git snapshot (for rollback safety net)
 3. Run agent with evolution prompt → agent modifies genome/
-4. Constitution check (pytest + self-check + protected area)
-5. Pass → git commit + log
-6. Fail → git revert + log
+4. Quick check (pytest + protected area)
+5. Pass → full constitution check (including self-check) → commit + log
+6. Fail → feed error back to agent → retry (up to max_attempts)
+7. All attempts exhausted → revert to snapshot + log
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pano.core.constitution import check_all
+from pano.core.constitution import check_quick, check_self
 from pano.core.git_ops import (
     changed_files_from,
     commit,
@@ -38,8 +39,9 @@ async def evolve(
     hint: str = "",
     on_text: Any = None,
 ) -> dict[str, Any]:
-    """Execute one round of evolution."""
+    """Execute one round of evolution with multi-attempt retry."""
     generation = _next_generation()
+    max_attempts = config.get("evolution", {}).get("max_attempts", 3)
 
     genome_source = _read_genome_source()
     recent_evo_log = _read_recent_evolution_log(config)
@@ -58,51 +60,76 @@ async def evolve(
 
     evo_config = dict(config)
     evo_config["agent"] = dict(config.get("agent", {}))
-    evo_config["agent"]["max_turns"] = config.get("agent", {}).get("max_turns", 30)
-
-    result = await run(
-        task,
-        config=evo_config,
-        workspace=str(GENOME_DIR),
-        on_text=on_text,
+    evo_config["agent"]["max_turns"] = config.get("agent", {}).get(
+        "max_turns", 30
     )
 
-    passed, violations = await check_all(config, snapshot_ref)
+    all_violations: list[list[str]] = []
 
-    if passed:
+    for attempt in range(1, max_attempts + 1):
+        if attempt > 1:
+            repair_task = _build_repair_prompt(all_violations[-1], attempt)
+            if on_text:
+                on_text(f"\n[attempt {attempt}/{max_attempts}] 修复中...")
+
+            await run(
+                repair_task,
+                config=evo_config,
+                workspace=str(GENOME_DIR),
+                on_text=on_text,
+            )
+        else:
+            await run(
+                task,
+                config=evo_config,
+                workspace=str(GENOME_DIR),
+                on_text=on_text,
+            )
+
+        passed, violations = check_quick(snapshot_ref)
+        if not passed:
+            all_violations.append(violations)
+            if on_text:
+                for v in violations:
+                    on_text(f"  [!] {v}")
+            continue
+
+        self_ok = await check_self(config)
+        if not self_ok:
+            all_violations.append(["铁律3: agent 无法启动或完成自检任务"])
+            if on_text:
+                on_text("  [!] 铁律3: agent 自检失败")
+            continue
+
         diff = diff_summary()
         commit_hash = commit(f"evolve: gen{generation}")
         files = changed_files_from(snapshot_ref)
         record = {
             "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
             "generation": generation,
+            "attempt": attempt,
             "diff_summary": diff,
-            "reasoning": result.get("output", "")[:2000],
             "files_changed": files,
             "test_passed": True,
             "human_verdict": None,
             "git_commit": commit_hash,
             "hint": hint,
-            "tokens": {
-                "input": result.get("input_tokens", 0),
-                "output": result.get("output_tokens", 0),
-            },
         }
         _append_log(record)
         return {"success": True, "generation": generation, **record}
-    else:
-        revert(snapshot_ref)
-        record = {
-            "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
-            "generation": generation,
-            "violations": violations,
-            "reasoning": result.get("output", "")[:2000],
-            "test_passed": False,
-            "reverted": True,
-            "hint": hint,
-        }
-        _append_log(record)
-        return {"success": False, "generation": generation, **record}
+
+    revert(snapshot_ref)
+    record = {
+        "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+        "generation": generation,
+        "attempts": max_attempts,
+        "all_violations": all_violations,
+        "test_passed": False,
+        "reverted": True,
+        "hint": hint,
+    }
+    _append_log(record)
+    return {"success": False, "generation": generation, **record}
 
 
 def _next_generation() -> int:
@@ -174,11 +201,8 @@ def _build_evolve_prompt(
     evolution_system = load_evolution_prompt()
 
     sections = [evolution_system]
-
     sections.append("---\n\n## 当前 genome/ 源代码\n\n" + genome_source)
-
     sections.append("---\n\n## 近期进化日志\n\n" + recent_evo_log)
-
     sections.append("---\n\n## 近期工作日志\n\n" + recent_work_log)
 
     if hint:
@@ -186,11 +210,25 @@ def _build_evolve_prompt(
     else:
         sections.append(
             "---\n\n## 任务\n\n"
-            "审阅上方源代码，找到一个可以改进的点，实现修改，并运行测试确保没有破坏。"
-            "说明你的改进理由。"
+            "审阅上方源代码，找到一个可以改进的点，实现修改。"
+            "系统会自动验证你的修改。说明你的改进理由。"
         )
 
     return "\n\n".join(sections)
+
+
+def _build_repair_prompt(violations: list[str], attempt: int) -> str:
+    """Build a repair prompt from previous violations."""
+    lines = [
+        f"你的第 {attempt - 1} 次修改未通过验证。以下是失败原因：\n"
+    ]
+    for v in violations:
+        lines.append(f"- {v}")
+    lines.append(
+        "\n请阅读当前代码状态（你之前的修改仍在），分析错误原因，修复它。"
+        "注意：不要重新开始，基于当前状态继续修复。"
+    )
+    return "\n".join(lines)
 
 
 def _append_log(record: dict) -> None:

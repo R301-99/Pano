@@ -59,3 +59,30 @@
 - `pano work "创建fibonacci.py + 测试"` → 5 轮完成，agent 创建代码 + 7 个测试全绿 ✓
 - `uv run pytest` → 39 passed ✓
 - `uv run ruff check` → 0 errors ✓
+
+---
+
+### M3：Evolution Loop
+
+**Sprint 状态**：✅ 完成
+
+**目标**：agent 能自我进化 genome/ 代码，受铁律保护
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| git_ops.py | ✅ | snapshot / commit / revert / diff / changed_files |
+| constitution.py | ✅ | 4 条铁律：可回滚、pytest 全绿、agent 自检、保护区不可触碰 |
+| evolver.py | ✅ | 完整进化循环：读 genome 源码 → git snapshot → 构造进化 prompt → 运行 agent → 宪法检查 → commit 或 revert |
+| cli.py evolve | ✅ | evolve 命令接通真实进化引擎 |
+| evolution.jsonl | ✅ | 进化日志自动追加 |
+| 进化提示词 | ✅ | 包含 genome 源码、历史进化日志、工作日志、人类 hint |
+| ./pano 便捷入口 | ✅ | 项目根 shell wrapper，无需 uv run |
+
+**验收**：
+- `./pano --version` → `pano 0.1.0` ✓
+- `./pano work "1+1=?"` → 1 轮完成 ✓
+- `./pano evolve --hint "添加 count_messages 函数"` → gen4 成功，compress.py 新增函数 ✓
+- 铁律验证：gen1~gen3 因 pytest 失败自动回滚 ✓
+- `./pano log` → 显示 4 条进化记录 (3✗ 1✓) ✓
+- `uv run pytest` → 47 passed ✓
+- `uv run ruff check` → 0 errors ✓

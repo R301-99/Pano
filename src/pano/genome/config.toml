@@ -12,5 +12,6 @@ allowed_commands = [
 command_timeout = 30
 
 [evolution]
+max_attempts = 3
 recent_log_count = 5
 recent_work_log_count = 3

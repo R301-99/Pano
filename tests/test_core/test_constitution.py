@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pano.core.constitution import PROTECTED_PREFIXES
+from unittest.mock import patch
+
+from pano.core.constitution import PROTECTED_PREFIXES, check_quick
 
 
 def test_protected_prefixes_cover_core():
@@ -21,14 +23,24 @@ def test_protected_prefixes_allow_genome():
 
 
 def test_check_protected_files_detects_core():
-    from unittest.mock import patch
-
     with patch(
         "pano.core.constitution.changed_files_from",
         return_value=["src/pano/core/runner.py", "src/pano/genome/agent.py"],
     ):
         from pano.core.constitution import _check_protected_files
-
         protected = _check_protected_files("fakeref")
         assert "src/pano/core/runner.py" in protected
         assert "src/pano/genome/agent.py" not in protected
+
+
+def test_check_quick_detects_protected():
+    with patch(
+        "pano.core.constitution._check_tests_pass",
+        return_value=(True, ""),
+    ), patch(
+        "pano.core.constitution.changed_files_from",
+        return_value=["src/pano/core/runner.py"],
+    ):
+        ok, violations = check_quick("fakeref")
+        assert not ok
+        assert any("保护区" in v for v in violations)

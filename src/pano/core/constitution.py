@@ -5,6 +5,10 @@ Four iron laws, all code-enforced:
 2. pytest must pass after modifications
 3. Agent must be able to self-check (start + complete a minimal task)
 4. Protected area (core/) must not be touched
+
+Split into two phases for multi-attempt evolution:
+  check_quick() — fast: pytest + protected area (used per attempt)
+  check_self()  — slow: agent self-check (used only on final pass)
 """
 
 from __future__ import annotations
@@ -29,15 +33,14 @@ PROTECTED_PREFIXES = (
 )
 
 
-async def check_all(config: dict[str, Any], snapshot_ref: str) -> tuple[bool, list[str]]:
-    """Run all iron law checks. Returns (passed, violations)."""
+def check_quick(snapshot_ref: str) -> tuple[bool, list[str]]:
+    """Fast checks: pytest + protected area. No LLM calls."""
     violations: list[str] = []
 
-    if not _check_tests_pass():
-        violations.append("铁律2: pytest 未全绿")
-
-    if not await _check_agent_can_run(config):
-        violations.append("铁律3: agent 无法启动或完成自检任务")
+    passed, stderr = _check_tests_pass()
+    if not passed:
+        summary = stderr[-500:] if len(stderr) > 500 else stderr
+        violations.append(f"铁律2: pytest 未全绿\n{summary}")
 
     protected = _check_protected_files(snapshot_ref)
     if protected:
@@ -46,8 +49,13 @@ async def check_all(config: dict[str, Any], snapshot_ref: str) -> tuple[bool, li
     return len(violations) == 0, violations
 
 
-def _check_tests_pass() -> bool:
-    """Iron law 2: pytest must pass."""
+async def check_self(config: dict[str, Any]) -> bool:
+    """Slow check: agent self-test. Only called after quick check passes."""
+    return await _check_agent_can_run(config)
+
+
+def _check_tests_pass() -> tuple[bool, str]:
+    """Iron law 2: pytest must pass. Returns (passed, stderr_output)."""
     venv_python = PROJECT_ROOT / ".venv" / "bin" / "python"
     python_cmd = str(venv_python) if venv_python.exists() else "python"
     result = subprocess.run(
@@ -57,7 +65,8 @@ def _check_tests_pass() -> bool:
         timeout=120,
         cwd=PROJECT_ROOT,
     )
-    return result.returncode == 0
+    output = result.stdout + result.stderr
+    return result.returncode == 0, output
 
 
 def _check_protected_files(snapshot_ref: str) -> list[str]:

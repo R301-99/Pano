@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from pano.core.evolver import _next_generation, _read_genome_source
+from pano.core.evolver import _build_repair_prompt, _next_generation, _read_genome_source
 
 
 def test_next_generation_no_log(tmp_path):
@@ -29,3 +29,10 @@ def test_read_genome_source():
     assert "agent.py" in source
     assert "tools.py" in source
     assert "config.toml" in source
+
+
+def test_build_repair_prompt():
+    prompt = _build_repair_prompt(["铁律2: pytest 未全绿"], 2)
+    assert "第 1 次修改" in prompt
+    assert "pytest" in prompt
+    assert "修复" in prompt
