@@ -94,6 +94,42 @@ def _find_most_similar_snippets(
     return [(pos, ratio, text) for ratio, pos, text in candidates[:top_n]]
 
 
+def _generate_similarity_diff(
+    line_num: int,
+    similarity_ratio: float,
+    candidate_text: str,
+    search_text: str,
+    search_lines: list[str],
+) -> str:
+    """Generate formatted similarity comparison for a single candidate.
+
+    Returns a structured diff message showing differences between search and candidate.
+    """
+    lines = [f"\n🔍 找到高度相似的片段 (相似度 {similarity_ratio:.1%})"]
+    lines.append(f"   位置：第 {line_num} 行附近")
+    
+    # Show unified diff
+    lines.append("\n💡 差异对比:")
+    diff = difflib.unified_diff(
+        search_lines,
+        candidate_text.splitlines(),
+        fromfile="搜索文本",
+        tofile=f"文件内容 (第{line_num}行)",
+        lineterm="",
+    )
+    
+    has_output = False
+    for line in diff:
+        if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+            lines.append(f"   {line}")
+            has_output = True
+    
+    if not has_output:
+        lines.append("   (几乎完全匹配，可能仅缩进不同)")
+    
+    return "\n".join(lines)
+
+
 def _format_similarity_feedback(
     candidates: list[tuple[int, float, str]],
     search_len: int,
@@ -193,6 +229,41 @@ async def edit_file_tool(
     positions = _find_exact_match(content, search)
 
     if not positions:
+        # Level 1.5: fuzzy/similarity check (before indented version matching)
+        if search.strip():
+            content_lines = content.splitlines()
+            search_words = set(search.lower().strip().split())
+            
+            best_similarity = 0
+            best_position = -1
+            
+            for i, line in enumerate(content_lines):
+                line_lower = line.lower()
+                matching_words = search_words & set(line_lower.split())
+                if matching_words:
+                    similarity = len(matching_words) / len(search_words)
+                    if similarity > best_similarity:
+                        best_similarity = similarity
+                        best_position = i + 1  # 1-indexed
+            
+            if best_position > 0 and best_similarity > 0.6:
+                # Show intelligent suggestion before giving up
+                snippet_start = max(0, best_position - 3)
+                snippet_end = min(len(content_lines), best_position + 2)
+                context_lines = [f"第 {j+1} 行：{content_lines[j].rstrip()}" 
+                               for j in range(snippet_start, snippet_end)]
+                
+                return ToolResult(
+                    success=False,
+                    error=(
+                        f"未找到精确匹配的文本。\n\n"
+                        f"检测到相似的代码在第 {best_position} 行附近:\n"
+                        f"{chr(10).join(f'    {line}' for line in context_lines)}\n\n"
+                        f"相似度：{best_similarity*100:.0f}%\n\n"
+                        f"您是否想要替换此处？请确认搜索词是否完全正确，或提供更多上下文以唯一定位。"
+                    ),
+                )
+        
         # Level 2: indent-tolerant
         content_lines = content.splitlines()
         search_lines = search.splitlines()
