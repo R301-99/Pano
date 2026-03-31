@@ -234,3 +234,67 @@ core/evolver.py (v2.1)
 - `./pano chat` → 美化头部 + 正常退出 ✓
 - `./pano --help` → 4 commands ✓
 - `./pano log` → 正常显示 ✓
+
+---
+
+### Seed 2.2–2.9：三角色架构 + E2E 验证 + 迭代优化
+
+**Sprint 状态**：✅ 完成
+
+**目标**：引入 Sage/Reviewer/Coder 三角色架构，进行真机 E2E 测试，迭代修复所有发现的问题
+
+| 版本 | 核心改动 |
+|------|---------|
+| v2.2 | ddgs 迁移（修复 web_search）、Sage 对话智者、context.py 共享上下文、进化反思引导 |
+| v2.3 | _is_coding_request 正则路由、compress 保护 tool 消息对、Coder 输出去重、max_turns 30→15 |
+| v2.4 | apply_tweaks 语法检查、进化提示禁止全局搜索/assert/创建测试文件 |
+| v2.5 | planner 反思持久化到 memory、chat 退出记忆增强 |
+| v2.6-2.9 | Gen6-Gen10 成功进化（web_search fallback、空响应防御、bash 白名单排序、read_file 截断、edit_file diff 反馈）|
+
+**三角色架构**：
+```
+Sage (对话智者)
+  - 独立 LLM 上下文 + 项目元认知 + 跨对话记忆
+  - 只读，不调用工具，不修改代码
+  - 负责：对话、洞察、引导、协调
+
+Reviewer (规划师 + 审阅者)
+  - 规划阶段：接收 hint → 自我反思 → 设计任务计划
+  - 审阅阶段：pass / tweak(一次) / reject
+  - tweak 后自动语法检查
+
+Coder (执行者)
+  - 接收任务计划 → 修改代码 → 系统自动 pytest
+  - 最多 3 次修复尝试
+  - 干净上下文，不携带 Sage/Reviewer 的对话历史
+
+context.py (共享只读上下文)
+  - 项目元认知 + genome 结构 + 进化历史 + 跨对话记忆
+  - Sage 和 Reviewer 共享，Coder 通过进化 prompt 间接获取
+```
+
+**E2E 测试结果（Gen3-Gen10）**：
+| Gen | 结果 | 方向 | 说明 |
+|-----|------|------|------|
+| Gen3 | FAIL | compress.py token 估算 | 引入 assert 破坏测试 |
+| Gen4 | FAIL | list_dir 人类可读大小 | LiteLLM tool 消息格式错误 |
+| Gen5 | FAIL | list_dir 人类可读大小 | Reviewer tweak 引入 SyntaxError |
+| Gen6 | OK | web_search fallback 重试 | 智能简化查询 + 去重 |
+| Gen7 | OK | agent.py 空响应防御 | 检测 + 追加提示 + 继续循环 |
+| Gen8 | OK | bash_tool 白名单排序 | sorted() 提升输出稳定性 |
+| Gen9 | OK | read_file 大文件截断 | 200 行阈值 + 截断提示 |
+| Gen10 | OK | edit_file diff 反馈 | difflib 增强错误信息（Reviewer tweak 修复 import）|
+
+**关键发现**：
+1. **行为逻辑增强**方向成功率高（Gen6/7/8/9/10），**输出美化**方向易失败（Gen3/4/5）
+2. **自我反思引导**有效——Agent 从 Gen6 开始明确引用过去的成功/失败模式
+3. **Reviewer tweak 需要语法检查**——Gen5 的 SyntaxError 促成了 v2.4 的防护
+4. **进化提示约束**至关重要——禁止 find /、手动 pytest、创建测试文件后，无效操作大幅减少
+
+**验收**：
+- `uv run pytest` → 103 passed ✓
+- `uv run ruff check` → All checks passed ✓
+- `./pano chat` → Sage 对话 + Coder 编程 + evolve 进化 ✓
+- `./pano evolve` → 自主进化成功 ✓
+- `./pano log` → 10 条记录（5 OK + 5 FAIL）✓
+- 跨对话记忆 → 16 条记录（chat/evolve/planner/work）✓

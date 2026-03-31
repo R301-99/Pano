@@ -21,6 +21,9 @@ logs/evolution.jsonl
 # Workspace (agent execution space)
 workspace/
 
+# Backup files (created by write_file tool)
+*.bak
+
 # OS
 .DS_Store
 Thumbs.db

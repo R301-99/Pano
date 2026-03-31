@@ -55,7 +55,12 @@ async def read_file_tool(
             return ToolResult(
                 success=True,
                 output="\n".join(numbered_lines),
-                metadata={"total_lines": lines_count, "shown_from": 1, "shown_to": 195, "truncated": True},
+                metadata={
+                    "total_lines": lines_count,
+                    "shown_from": 1,
+                    "shown_to": 195,
+                    "truncated": True,
+                },
             )
     
     lines = text.splitlines(keepends=True)

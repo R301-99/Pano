@@ -94,51 +94,46 @@ def _find_most_similar_snippets(
     return [(pos, ratio, text) for ratio, pos, text in candidates[:top_n]]
 
 
-def _format_similarity_feedback(candidates: list[tuple[int, float, str]], search_len: int) -> str:
-    """Format top-N matches into a helpful error message with diff highlighting.
+def _format_similarity_feedback(
+    candidates: list[tuple[int, float, str]],
+    search_len: int,
+    search_text: str = "",
+) -> str:
+    """Format top-N matches with diff highlighting.
 
-    Uses unified diff to show exactly where the search text differs from each candidate,
-    making it easier for the agent to identify the correct location.
+    If search_text is provided, shows unified diff between search and candidates.
     """
     if not candidates:
         return ""
 
     lines = ["\n\n可能的候选（按相似度降序）:"]
-    
-    # Reconstruct search_lines from search_len context — but actual search text is not available here.
-    # This function must rely on caller to provide full search string; signature fix above enables safe usage.
-    
+    search_lines = search_text.splitlines() if search_text else []
+
     for idx, (start_line, ratio, snippet_text) in enumerate(candidates, 1):
         lines.append(f"\n#{idx}. 第 {start_line} 行附近 (相似度 {ratio:.1%})")
-        lines.append("差异对比:")
-        
-        # Compute unified diff between search and snippet
-        diff = difflib.unified_diff(
-            search_lines,
-            snippet_text.splitlines(),
-            fromfile="搜索文本",
-            tofile=f"候选内容 (第{start_line}行)",
-            lineterm="",
-        )
-        
-        # Show diff with line markers
-        has_output = False
-        for line in diff:
-            if line.startswith("+"):
-                lines.append(f"    +{line[1:]}")
-                has_output = True
-            elif line.startswith("-"):
-                lines.append(f"    -{line[1:]}")
-                has_output = True
-            elif line.startswith("@"):
-                # Context line numbers
-                pass
-        
-        # If diff is empty or too short, show full context
-        if not has_output:
-            lines.append("    提示：搜索文本与此处高度相似，但可能缺少部分字符或缩进不同")
-            snippet_lines = snippet_text.splitlines()
-            for i, snip_line in enumerate(snippet_lines[:5]):  # Show first 5 lines
+
+        if search_lines:
+            lines.append("差异对比:")
+            diff = difflib.unified_diff(
+                search_lines,
+                snippet_text.splitlines(),
+                fromfile="搜索文本",
+                tofile=f"候选内容 (第{start_line}行)",
+                lineterm="",
+            )
+            has_output = False
+            for line in diff:
+                if line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+                    lines.append(f"    {line}")
+                    has_output = True
+            if not has_output:
+                lines.append("    (几乎完全匹配，可能仅缩进不同)")
+        else:
+            lines.append("上下文:")
+
+        snippet_lines = snippet_text.splitlines()
+        if not search_lines or not has_output:
+            for i, snip_line in enumerate(snippet_lines[:5]):
                 actual_line = start_line + i
                 lines.append(f"    ~{actual_line}: {snip_line.rstrip()}")
             if len(snippet_lines) > 5:
@@ -251,7 +246,9 @@ async def edit_file_tool(
         # Level 3: failure with detailed hints
         candidates = _find_most_similar_snippets(content, search)
         if candidates:
-            hint = _format_similarity_feedback(candidates, len(search.splitlines()))
+            hint = _format_similarity_feedback(
+                candidates, len(search.splitlines()), search_text=search,
+            )
         else:
             hint = "\n未找到相似片段。请确保搜索文本完全正确。"
         return ToolResult(

@@ -8,46 +8,54 @@ alwaysApply: true
 
 ## 当前状态
 
-**阶段**：Seed 2.1 完成（大规模优化），准备进入 Phase 0 设计
+**阶段**：Seed 2.9 完成（三角色架构 + E2E 验证），准备进入 Seed 3.0
 **分支**：seed-2.0
-**最新验收**：96 tests passed, ruff clean
+**最新验收**：103 tests passed, ruff clean, Gen6-Gen10 成功进化
 
 ## 核心架构
 
 ```
 src/pano/
-├── core/           ← 保护区（runner, evolver, constitution, git_ops, reviewer）
+├── core/           ← 保护区
 │   ├── runner.py      配置加载 + workspace + 运行日志 + 记忆保存
-│   ├── evolver.py     进化循环 v2.1（planner → coder → reviewer → commit）
+│   ├── evolver.py     进化循环 v2.2（planner → coder → reviewer → commit）
 │   ├── constitution.py 4 条铁律（check_quick + check_self）
 │   ├── git_ops.py     snapshot / commit / revert / diff / diff_from
-│   └── reviewer.py    双角色审阅者（规划 + 审阅，pass/tweak 一次/reject）
+│   ├── reviewer.py    双角色审阅者（规划+反思 / 审阅+语法检查）
+│   ├── sage.py        对话智者（独立 LLM 上下文 + 项目元认知）
+│   └── context.py     共享只读上下文构建器（三高级 agent 共用）
 ├── genome/         ← 进化对象（agent 的全部"基因"）
-│   ├── agent.py       step/Session 分层 + evolve hint 解析
+│   ├── agent.py       step/Session 分层 + 空响应防御
 │   ├── tools.py       6 工具 schema + dispatch
-│   ├── prompts.py     工作 + 进化提示词（明确路径 + 自我认知）
-│   ├── compress.py    上下文压缩（滑动窗口）
+│   ├── prompts.py     工作 + 进化提示词（含自我反思引导）
+│   ├── compress.py    上下文压缩（保护 tool 消息对完整性）
 │   ├── memory.py      跨对话记忆（append-only JSONL）
-│   ├── config.toml    运行参数（含 [reviewer] 配置段）
-│   └── tool_impl/     6 个纯函数工具
-├── config.py       ← 配置（多模型预设 + reviewer 默认值）
-└── cli.py          ← Typer CLI（work/chat/evolve/log）
+│   ├── config.toml    运行参数
+│   └── tool_impl/     6 个纯函数工具（ddgs 搜索 + fallback 重试）
+├── config.py       ← 配置（多模型预设）
+└── cli.py          ← Typer CLI（work/chat/evolve/log + Sage/Coder 路由）
 ```
 
-## 进化机制 v2.1
+## 三角色架构
+
+- **Sage**（对话智者）：只读，项目元认知，跨对话记忆，对话+洞察+引导
+- **Reviewer**（规划师+审阅者）：规划阶段自我反思，审阅阶段 pass/tweak/reject
+- **Coder**（执行者）：干净上下文，接收任务计划，修改代码
+
+## 进化机制 v2.2
 
 1. 读取 genome 源码 + 进化日志 + 工作日志 + memory
 2. Git snapshot
-3. **Reviewer 规划**（如有 hint）→ 生成任务计划
+3. **Reviewer 规划**（自我反思 + 任务计划）
 4. Coder 按计划修改代码 → pytest 失败则修复（最多 3 次）
-5. pytest 通过 → **Reviewer 审阅**（单轮：pass / tweak 一次 / reject）
+5. pytest 通过 → **Reviewer 审阅**（单轮：pass / tweak+语法检查 / reject）
 6. Agent 自检（铁律 3）
-7. Commit + 进化日志 + 记忆保存
+7. Commit + 进化日志 + 记忆保存（含 planner 反思）
 
 ## CLI 命令
 
 - `./pano work "task"` — 执行编程任务
-- `./pano chat` — 交互式多轮对话（`进化 [提示]` 触发进化）
+- `./pano chat` — Sage 对话 + Coder 编程 + evolve 进化
 - `./pano evolve [--hint "..."]` — 触发一次自我进化
 - `./pano log` — 查看进化历史
 
