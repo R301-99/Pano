@@ -247,11 +247,19 @@ def chat(
 
             if sage_history:
                 user_msgs = [
-                    m["content"][:50]
+                    m["content"][:60]
                     for m in sage_history
                     if m.get("role") == "user"
                 ][-3:]
-                save("chat", f"对话: {'; '.join(user_msgs)}")
+                sage_msgs = [
+                    m["content"][:60]
+                    for m in sage_history
+                    if m.get("role") == "assistant"
+                ][-2:]
+                summary = f"用户: {'; '.join(user_msgs)}"
+                if sage_msgs:
+                    summary += f" | 回复: {'; '.join(sage_msgs)}"
+                save("chat", summary)
         except Exception:
             pass
 

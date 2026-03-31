@@ -62,6 +62,15 @@ async def evolve(
             preview = task_plan[:120].replace("\n", " ")
             on_text(f" [planner] {preview}...")
 
+        if task_plan and task_plan != hint:
+            try:
+                from pano.genome.memory import save
+
+                reflection = task_plan[:200].replace("\n", " ")
+                save("planner", f"Gen{generation} 规划: {reflection}")
+            except Exception:
+                pass
+
     # --- Phase 1: Coder modifies code + pytest fix loop ---
     genome_source = _read_genome_source()
     recent_evo_log = build_evolution_history()
