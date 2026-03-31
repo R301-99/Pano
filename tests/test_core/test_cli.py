@@ -44,14 +44,30 @@ def test_work_runs_agent():
     assert "Turns: 1" in result.output
 
 
-def test_evolve_placeholder():
-    result = runner.invoke(app, ["evolve"])
+def test_evolve_runs():
+    mock_result = {
+        "success": True,
+        "generation": 1,
+        "diff_summary": "1 file changed",
+        "git_commit": "abc123",
+    }
+    with patch("pano.core.evolver.evolve", new_callable=AsyncMock) as m:
+        m.return_value = mock_result
+        result = runner.invoke(app, ["evolve"])
     assert result.exit_code == 0
-    assert "M3" in result.output
+    assert "Gen1" in result.output
 
 
 def test_evolve_with_hint():
-    result = runner.invoke(app, ["evolve", "--hint", "improve compression"])
+    mock_result = {
+        "success": True,
+        "generation": 1,
+        "diff_summary": "",
+        "git_commit": "abc123",
+    }
+    with patch("pano.core.evolver.evolve", new_callable=AsyncMock) as m:
+        m.return_value = mock_result
+        result = runner.invoke(app, ["evolve", "--hint", "improve compression"])
     assert result.exit_code == 0
     assert "improve compression" in result.output
 

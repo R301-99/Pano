@@ -84,9 +84,40 @@ def evolve(
     ] = "",
 ) -> None:
     """Trigger one round of self-evolution."""
+    console.print("[bold]Pano Evolution[/bold]")
     if hint:
         console.print(f"[bold]Hint:[/bold] {hint}")
-    console.print("[yellow]Evolution loop not yet implemented (M3).[/yellow]")
+    console.print()
+
+    def on_text(text: str) -> None:
+        console.print(text)
+
+    from pano.config import PanoSettings, load_genome_config
+    from pano.core.evolver import evolve as do_evolve
+
+    settings = PanoSettings()
+    genome_config = load_genome_config()
+    config = dict(genome_config)
+    config["model"] = settings.model
+    config["api_key"] = settings.api_key
+    config["api_base"] = settings.api_base
+
+    result = asyncio.run(do_evolve(config=config, hint=hint, on_text=on_text))
+
+    console.print()
+    gen = result.get("generation", "?")
+    if result.get("success"):
+        diff = result.get("diff_summary", "")
+        console.print(f"[green]✓ Gen{gen} 进化成功[/green]")
+        if diff:
+            console.print(f"[dim]{diff}[/dim]")
+        console.print(f"[dim]Commit: {result.get('git_commit', 'n/a')}[/dim]")
+    else:
+        violations = result.get("violations", [])
+        console.print(f"[red]✗ Gen{gen} 进化失败，已回滚[/red]")
+        for v in violations:
+            console.print(f"  [red]{v}[/red]")
+        raise typer.Exit(1)
 
 
 @app.command()
