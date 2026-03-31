@@ -111,6 +111,21 @@ async def step(session: Session) -> StepResult:
         return StepResult.TOOL_CALLS
 
     content = getattr(msg, "content", "") or ""
+    
+    # Defensive handling for empty/whitespace-only responses from LLM
+    # Auto-trigger retry by injecting a prompt rather than returning empty output
+    if not content.strip():
+        if session.on_text:
+            session.on_text("  [检测到 LLM 返回空内容，触发自动重试...]")
+        # Append a retry hint to the conversation history
+        session.messages.append({
+            "role": "user",
+            "content": "[系统提示：请提供非空的回答内容]",
+        })
+        session.messages.append({"role": "assistant", "content": content})
+        session.turns += 1
+        return StepResult.TOOL_CALLS  # Continue loop to trigger another generation
+    
     session.last_response = content
     session.messages.append({"role": "assistant", "content": content})
     session.turns += 1
