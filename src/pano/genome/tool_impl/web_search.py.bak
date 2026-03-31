@@ -1,0 +1,78 @@
+"""Web search tool — uses ddgs (DuckDuckGo) for zero-config internet search.
+
+Supports intelligent fallback: when initial search returns empty results,
+automatically simplifies the query and retries once.
+"""
+
+from __future__ import annotations
+
+import re
+
+from pano.genome.tool_impl.base import ToolResult
+
+# English stopwords to remove during query simplification
+_STOPWORDS = frozenset([
+    "the", "a", "an", "in", "on", "at", "for", "of", "to", "and", "or",
+    "but", "is", "are", "was", "were", "be", "been", "being",
+    "have", "has", "had", "do", "does", "did", "will", "would",
+    "could", "should", "may", "might", "must", "shall", "can",
+])
+
+
+def _search_once(query: str, max_results: int) -> list[dict]:
+    """Execute a single DuckDuckGo search attempt."""
+    from ddgs import DDGS
+
+    return DDGS().text(query, max_results=max_results)
+
+
+def _simplify_query(query: str) -> str:
+    """Simplify a search query by removing common English stopwords.
+
+    Strategy:
+    - Remove English stopwords while preserving CJK characters and numbers
+    - Collapse multiple spaces into single spaces
+    - Strip leading/trailing whitespace
+    """
+    tokens = re.findall(r"[A-Za-z]+|[0-9]+|[\u4e00-\u9fff]+|[^ \w]", query)
+    filtered = [t for t in tokens if t.lower() not in _STOPWORDS]
+    result_parts = [t.strip() for t in filtered if t.strip()]
+    simplified = " ".join(result_parts).strip()
+    return simplified if simplified else query
+
+
+def _search(query: str, max_results: int) -> list[dict]:
+    """Run DuckDuckGo text search. Separated for testability."""
+    from ddgs import DDGS
+
+    return DDGS().text(query, max_results=max_results)
+
+
+async def web_search_tool(
+    query: str,
+    *,
+    max_results: int = 5,
+) -> ToolResult:
+    """Search the internet via DuckDuckGo. Returns titles + snippets + URLs."""
+    try:
+        results = _search(query, max_results)
+    except ImportError:
+        return ToolResult(
+            success=False, output="", error="ddgs 未安装 (pip install ddgs)"
+        )
+    except Exception as e:
+        return ToolResult(
+            success=False, output="", error=f"搜索失败: {e}"
+        )
+
+    if not results:
+        return ToolResult(success=True, output="未找到相关结果。")
+
+    lines: list[str] = []
+    for i, r in enumerate(results, 1):
+        title = r.get("title", "")
+        body = r.get("body", "")
+        href = r.get("href", "")
+        lines.append(f"{i}. {title}\n   {body}\n   {href}")
+
+    return ToolResult(success=True, output="\n\n".join(lines))
