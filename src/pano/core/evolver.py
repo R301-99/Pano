@@ -1,13 +1,11 @@
-"""Evolver — the evolution loop engine (v2.2 with reflection + Sage/Reviewer/Coder).
+"""Evolver — the evolution pipeline engine (v2.95 four-role architecture).
 
-Flow:
-1. Build shared context (project meta + genome summary + evo history + memory)
-2. Git snapshot
-3. Reviewer plans task (if hint given + reviewer enabled), with self-reflection
-4. Coder executes plan (max N pytest fix attempts)
-5. Reviewer reviews diff → pass / tweak(once) / reject
-6. Agent self-check (iron law 3)
-7. Commit + log + save memory (including reflection)
+Pipeline: Planner → Coder → pytest → Reviewer → commit/revert
+
+Roles:
+  Planner  — designs technical plan with self-reflection (high-level)
+  Coder    — executes plan, modifies genome/ code (mid-level, clean context)
+  Reviewer — independently reviews diff (high-level, no planning involvement)
 """
 
 from __future__ import annotations
@@ -41,37 +39,33 @@ async def evolve(
     hint: str = "",
     on_text: Any = None,
 ) -> dict[str, Any]:
-    """Execute one round of evolution: plan → code → review → commit."""
+    """Execute one evolution cycle: Planner → Coder → Reviewer → commit."""
     generation = _next_generation()
     max_fix_attempts = config.get("evolution", {}).get("max_attempts", 3)
 
     snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
 
-    # --- Phase 0: Reviewer plans (if enabled + hint given) ---
-    reviewer_cfg = config.get("reviewer", {})
+    # --- Phase 0: Planner designs task plan ---
     task_plan = ""
+    reviewer_cfg = config.get("reviewer", {})
 
     if reviewer_cfg.get("enabled", True) and hint:
         if on_text:
             on_text(" [planner] 规划中...")
 
-        from pano.core.reviewer import plan as reviewer_plan
+        from pano.core.planner import plan_task
 
-        task_plan = await reviewer_plan(hint=hint, config=config)
+        task_plan = await plan_task(
+            task=hint, config=config, is_evolution=True,
+        )
         if on_text and task_plan:
             preview = task_plan[:120].replace("\n", " ")
             on_text(f" [planner] {preview}...")
 
         if task_plan and task_plan != hint:
-            try:
-                from pano.genome.memory import save
+            _save_planner_memory(generation, task_plan)
 
-                reflection = task_plan[:200].replace("\n", " ")
-                save("planner", f"Gen{generation} 规划: {reflection}")
-            except Exception:
-                pass
-
-    # --- Phase 1: Coder modifies code + pytest fix loop ---
+    # --- Phase 1: Coder executes plan ---
     genome_source = _read_genome_source()
     recent_evo_log = build_evolution_history()
     recent_work_log = _read_recent_work_log(config)
@@ -84,7 +78,7 @@ async def evolve(
         task_plan=task_plan,
     )
 
-    from pano.genome.agent import run
+    from pano.core.planner import invoke_coder
 
     evo_config = dict(config)
     evo_config["agent"] = dict(config.get("agent", {}))
@@ -102,16 +96,16 @@ async def evolve(
                 on_text(
                     f" [fix {fix_attempt}/{max_fix_attempts}] 修复中..."
                 )
-            result = await run(
-                repair_task,
+            result = await invoke_coder(
+                plan=repair_task,
                 config=evo_config,
                 workspace=str(GENOME_DIR),
                 on_text=on_text,
                 system_prompt=system_prompt,
             )
         else:
-            result = await run(
-                task,
+            result = await invoke_coder(
+                plan=task,
                 config=evo_config,
                 workspace=str(GENOME_DIR),
                 on_text=on_text,
@@ -138,7 +132,7 @@ async def evolve(
         _save_memory_on_evolve(generation, success=False, hint=hint)
         return {"success": False, "generation": generation, **record}
 
-    # --- Phase 2: Reviewer reviews ---
+    # --- Phase 2: Reviewer independently reviews ---
     review_info: dict[str, Any] = {}
 
     if reviewer_cfg.get("enabled", True):
@@ -208,7 +202,7 @@ async def evolve(
     return {"success": True, "generation": generation, **record}
 
 
-# ---- Reviewer integration (single round) ----
+# ---- Reviewer integration (independent, single round) ----
 
 
 async def _run_reviewer(
@@ -218,13 +212,13 @@ async def _run_reviewer(
     config: dict[str, Any],
     on_text: Any = None,
 ) -> dict[str, Any]:
-    """Run the reviewer: one review, optional one tweak. No rework."""
+    """Run Reviewer: one review, optional one tweak. No rework."""
     from pano.core.reviewer import apply_tweaks, review
 
     diff_text = diff_from(snapshot_ref)
 
     if on_text:
-        on_text(" [reviewer] 审阅中...")
+        on_text(" [reviewer] 独立审阅中...")
 
     review_result = await review(
         diff=diff_text,
@@ -251,7 +245,6 @@ async def _run_reviewer(
             "reason": review_result.reason,
         }
 
-    # verdict == "tweak": apply once, then accept or reject
     if on_text:
         on_text("  [reviewer] 微调中...")
     ok, errors = await apply_tweaks(
@@ -290,7 +283,7 @@ def _build_evolution_messages(
     hint: str,
     task_plan: str = "",
 ) -> tuple[str, str]:
-    """Build (system_prompt, user_task) for evolution."""
+    """Build (system_prompt, user_task) for Coder in evolution mode."""
     system = load_evolution_prompt()
 
     sections: list[str] = []
@@ -300,7 +293,7 @@ def _build_evolution_messages(
 
     if task_plan:
         sections.append(
-            f"## Reviewer 制定的任务计划\n\n{task_plan}\n\n"
+            f"## Planner 制定的任务计划\n\n{task_plan}\n\n"
             "请严格按照上述计划执行修改。"
         )
     elif hint:
@@ -317,7 +310,7 @@ def _build_evolution_messages(
 
 def _build_repair_prompt(violations: list[str], attempt: int) -> str:
     """Build a repair prompt from previous violations."""
-    lines = [f"你的第 {attempt - 1} 次修改未通过验证。以下是失败原因：\n"]
+    lines = [f"你的第 {attempt - 1} 次修改未通过验证。失败原因：\n"]
     for v in violations:
         lines.append(f"- {v}")
     lines.append(
@@ -407,6 +400,17 @@ def _make_fail_record(
     }
 
 
+def _save_planner_memory(generation: int, plan: str) -> None:
+    """Save Planner's reflection to cross-dialogue memory."""
+    try:
+        from pano.genome.memory import save
+
+        reflection = plan[:200].replace("\n", " ")
+        save("planner", f"Gen{generation} 规划: {reflection}")
+    except Exception:
+        pass
+
+
 def _save_memory_on_evolve(
     generation: int,
     *,
@@ -415,7 +419,7 @@ def _save_memory_on_evolve(
     hint: str = "",
     reviewer_reason: str = "",
 ) -> None:
-    """Save evolution result to cross-dialogue memory with reflection."""
+    """Save evolution result to cross-dialogue memory."""
     try:
         from pano.genome.memory import save
 

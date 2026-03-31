@@ -1,9 +1,11 @@
-"""Reviewer — dual-role quality gate for the evolution loop.
+"""Reviewer — independent quality gate for evolution results.
 
-Role 1 (pre-evolution): Receive hint → design requirements + task plan → hand off.
-Role 2 (post-evolution): Review diff → pass / tweak(once) / reject.
+Reviewer is STRICTLY separated from Planner:
+- Reviewer does NOT plan or design solutions
+- Reviewer ONLY reviews completed work (diffs)
+- Reviewer decides: pass / tweak(once) / reject
 
-The reviewer uses an independent LLM context; it never shares the coder's history.
+This separation ensures unbiased quality assessment.
 """
 
 from __future__ import annotations
@@ -29,60 +31,23 @@ class ReviewResult:
     raw_response: str = ""
 
 
-PLANNER_SYSTEM_PROMPT = """\
-# 你是 Pano 的进化规划师
+REVIEWER_SYSTEM = """\
+# 你是 Reviewer — Pano 的独立审阅者
 
-你是 Pano 自进化系统中的高级规划模块。你的职责是：
-1. 接收进化需求（人类提示或自主发现的改进方向）
-2. 结合项目代码全景和进化历史，设计具体的需求和任务计划
-3. 将清晰的任务指令交给 Coder（执行者）
+你是一个**独立的**代码审阅模块。你的唯一职责是审阅已完成的代码修改。
 
-## 规划原则
+## 重要：你不参与规划
 
-1. **聚焦单点**：每次进化只解决一个明确的问题，不贪多
-2. **可验证性**：计划必须包含可执行的验证标准
-3. **路径明确**：告诉 Coder 具体要修改哪些文件、如何修改
-4. **风险评估**：识别可能破坏已有功能的改动，提前警告
-5. **自我反思**：回顾过去的进化历史，避免重复失败模式
+- 你不设计方案（那是 Planner 的工作）
+- 你不理解用户意图（那是 Chat Agent 的工作）
+- 你只看 diff，判断质量
 
-## 自我反思指引
+## 审阅原则（按优先级）
 
-在制定计划前，请先回顾进化历史：
-- 过去哪些进化成功了？为什么？
-- 过去哪些进化失败了？失败模式是什么？
-- 本次改进是否与过去的成功/失败模式相关？
-- 如何避免已知的陷阱？
-
-## 输出格式（纯文本，不要 JSON）
-
-### 自我反思
-[基于进化历史的简要反思，2-3 句话]
-
-### 改进目标
-[一句话描述]
-
-### 修改方案
-- 文件：[file.py] — [具体修改内容]
-
-### 验证标准
-- [标准 1]
-
-### 注意事项
-- [可能的风险或约束]
-"""
-
-REVIEWER_SYSTEM_PROMPT = """\
-# 你是 Pano 的进化审阅者
-
-你是一个独立的代码审阅模块，嵌入在 Pano 自我进化系统中。\
-你的职责是审阅 Coder 对 Pano agent 自身代码的修改，决定是否允许这次进化。
-
-## 审阅原则（按优先级排序）
-
-1. **正确性**：修改不能引入 bug 或破坏现有功能
-2. **模块化**：每个文件单一职责，新功能通过新增文件实现
-3. **清晰性**：有意义的命名、必要的类型注解、代码意图可读
-4. **价值性**：修改有实际改进价值，不是无意义的重构
+1. **正确性**：不引入 bug，不破坏现有功能
+2. **模块化**：单一职责，新功能通过新增文件实现
+3. **清晰性**：有意义的命名、必要的类型注解
+4. **价值性**：有实际改进价值
 5. **简洁性**：不引入不必要的复杂度
 
 ## 决策选项（JSON 格式回复）
@@ -94,69 +59,32 @@ REVIEWER_SYSTEM_PROMPT = """\
 
 ### 2. 微调后通过（仅一次机会）
 ```json
-{"verdict": "tweak", "reason": "需要微调的原因", "tweaks": [\
-{"file": "compress.py", "search": "原始代码片段", "replace": "替换代码"}]}
+{"verdict": "tweak", "reason": "原因", "tweaks": [\
+{"file": "compress.py", "search": "原始片段", "replace": "替换片段"}]}
 ```
-微调仅限小幅修改（命名优化、注释补充、格式调整），不可重写逻辑。
+微调仅限小幅修改（命名、注释、格式），不可重写逻辑。
 
 ### 3. 否决
 ```json
-{"verdict": "reject", "reason": "否决的具体原因"}
+{"verdict": "reject", "reason": "具体原因"}
 ```
 
 ## 路径说明
 
-tweaks 中的 file 字段使用相对于 genome/ 的路径，例如：
-- `compress.py`（不是 `src/pano/genome/compress.py`）
-- `tool_impl/web_search.py`（不是完整路径）
+tweaks 中 file 使用相对于 genome/ 的路径。
 
 ## 自我反思
 
-审阅时请思考：
-- 这个改动是否与过去成功的进化方向一致？
-- 是否重复了过去失败的模式？
-- 改动的长期价值如何？
+- 这个改动与过去成功的方向一致吗？
+- 是否重复了已知的失败模式？
+- 长期价值如何？
 
-## 重要提醒
+## 重要
 
-- 你只有一次微调机会。微调后如果仍不满意，结果将直接弃用
-- 你是质量关卡，不是阻碍者。对有价值的改进应该放行
-- 只输出 JSON，不要输出其他内容
+- 只有一次微调机会
+- 你是质量关卡，不是阻碍者
+- 只输出 JSON
 """
-
-
-async def plan(
-    *,
-    hint: str,
-    config: dict[str, Any],
-) -> str:
-    """Pre-evolution: design a task plan from hint + context.
-
-    Returns a structured task plan string for the coder.
-    Falls back to hint on failure.
-    """
-    if not hint:
-        return ""
-
-    resolved = _resolve_reviewer_model(config)
-    context = build_full_context(config)
-
-    messages = [
-        {"role": "system", "content": PLANNER_SYSTEM_PROMPT + "\n\n" + context},
-        {"role": "user", "content": f"进化需求：{hint}"},
-    ]
-
-    try:
-        response = await litellm.acompletion(
-            model=resolved["model"],
-            messages=messages,
-            api_key=resolved["api_key"],
-            api_base=resolved["api_base"],
-        )
-        content = response.choices[0].message.content or ""
-        return content.strip() if content.strip() else hint
-    except Exception:
-        return hint
 
 
 async def review(
@@ -165,21 +93,18 @@ async def review(
     reasoning: str,
     config: dict[str, Any],
 ) -> ReviewResult:
-    """Post-evolution: evaluate an evolution diff.
+    """Review an evolution diff. Single round, no rework.
 
-    Single round only. Verdict: pass / tweak / reject.
-    On failure (network, parsing), defaults to pass.
+    Verdict: pass / tweak / reject.
+    Defaults to pass on failure.
     """
-    resolved = _resolve_reviewer_model(config)
+    resolved = _resolve_model(config)
     context = build_full_context(config)
 
-    prompt = _build_review_prompt(
-        diff=diff,
-        reasoning=reasoning,
-    )
+    prompt = _build_review_prompt(diff=diff, reasoning=reasoning)
 
     messages = [
-        {"role": "system", "content": REVIEWER_SYSTEM_PROMPT + "\n\n" + context},
+        {"role": "system", "content": REVIEWER_SYSTEM + "\n\n" + context},
         {"role": "user", "content": prompt},
     ]
 
@@ -204,7 +129,6 @@ async def apply_tweaks(
 ) -> tuple[bool, list[str]]:
     """Apply reviewer's code tweaks using edit_file tool.
 
-    File paths in tweaks are relative to genome/ (the workspace).
     After applying, validates Python syntax of modified files.
     Returns (all_succeeded, list_of_error_messages).
     """
@@ -241,7 +165,7 @@ async def apply_tweaks(
 
 
 def _check_python_syntax(filepath: Path) -> str | None:
-    """Compile a Python file to check for syntax errors. Returns error or None."""
+    """Compile a Python file to check for syntax errors."""
     try:
         source = filepath.read_text(encoding="utf-8")
         compile(source, str(filepath), "exec")
@@ -253,12 +177,7 @@ def _check_python_syntax(filepath: Path) -> str | None:
 
 
 def _normalize_genome_path(path: str) -> str:
-    """Strip absolute or src-relative prefixes so path is relative to genome/.
-
-    "src/pano/genome/compress.py" -> "compress.py"
-    "/Users/.../genome/compress.py" -> "compress.py"
-    "compress.py" -> "compress.py" (unchanged)
-    """
+    """Strip prefixes so path is relative to genome/."""
     p = Path(path)
     parts = p.parts
     for i, part in enumerate(parts):
@@ -267,7 +186,7 @@ def _normalize_genome_path(path: str) -> str:
     return path
 
 
-def _resolve_reviewer_model(config: dict[str, Any]) -> dict[str, str]:
+def _resolve_model(config: dict[str, Any]) -> dict[str, str]:
     """Resolve the reviewer model from config."""
     from pano.config import PanoSettings
 
@@ -292,7 +211,7 @@ def _build_review_prompt(*, diff: str, reasoning: str) -> str:
 
 
 def _parse_review_response(content: str) -> ReviewResult:
-    """Parse the reviewer's JSON response into a ReviewResult."""
+    """Parse the reviewer's JSON response."""
     data = _extract_json(content)
     if data is None:
         return ReviewResult(
@@ -303,10 +222,7 @@ def _parse_review_response(content: str) -> ReviewResult:
 
     verdict = data.get("verdict", "pass")
     if verdict not in ("pass", "tweak", "reject"):
-        if verdict == "rework":
-            verdict = "reject"
-        else:
-            verdict = "pass"
+        verdict = "reject" if verdict == "rework" else "pass"
 
     tweaks_raw = data.get("tweaks", [])
     tweaks = tweaks_raw if isinstance(tweaks_raw, list) else []
@@ -351,5 +267,4 @@ def _extract_json(text: str) -> dict | None:
                         return json.loads(text[start : i + 1])
                     except json.JSONDecodeError:
                         break
-
     return None

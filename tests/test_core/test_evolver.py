@@ -76,6 +76,6 @@ def test_build_evolution_messages_with_plan():
         hint="improve X",
         task_plan="### 改进目标\n优化 X\n### 修改方案\n...",
     )
-    assert "Reviewer 制定的任务计划" in task
+    assert "Planner 制定的任务计划" in task
     assert "严格按照" in task
     assert "改进目标" in task

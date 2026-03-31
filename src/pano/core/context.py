@@ -1,8 +1,8 @@
-"""Shared read-only context builder for high-level agents (Sage, Reviewer).
+"""Shared read-only context builder for high-level agents.
 
-All three senior agents (Sage, Reviewer-Planner, Reviewer-Gate) share the same
-project awareness but have different roles. This module builds the shared
-read-only context they all consume.
+All three high-level agents (Chat Agent, Planner, Reviewer) share the same
+project awareness but have strictly separated roles. This module builds the
+shared read-only context they all consume.
 """
 
 from __future__ import annotations
@@ -22,8 +22,10 @@ def build_project_meta() -> str:
     return (
         "Pano 是一个自进化 coding agent 系统。核心理念：agent 修改自己的代码并通过测试验证。\n"
         "架构：genome/（可进化代码）+ core/（保护区）+ cli.py（入口）\n"
-        "三角色：Sage（对话智者）、Reviewer（规划+审阅）、Coder（执行者）\n"
-        "进化流程：Reviewer 规划 → Coder 编码 → pytest → Reviewer 审阅 → commit/revert\n"
+        "四角色分层：\n"
+        "  高级(只读): Chat Agent(入口调度) → Planner(技术方案) → Reviewer(独立审阅)\n"
+        "  中级(执行): Coder(只被Planner调起, 干净上下文)\n"
+        "进化流程：Planner 规划 → Coder 编码 → pytest → Reviewer 独立审阅 → commit/revert\n"
         "宪法铁律：可回滚、测试全绿、能自检、保护区不可触碰"
     )
 

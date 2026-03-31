@@ -1,9 +1,13 @@
-"""Pano CLI — Typer application with work/evolve/chat/log subcommands."""
+"""Pano CLI — Typer application with work/evolve/chat/log subcommands.
+
+v2.95: Chat mode uses Chat Agent as unified entry point.
+Chat Agent decides: respond / delegate_planner / delegate_evolve.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -133,11 +137,11 @@ def chat(
         ),
     ] = "",
 ) -> None:
-    """Start interactive multi-turn dialogue with Sage + Coder."""
+    """Start interactive dialogue via Chat Agent (unified entry)."""
     console.print(Panel(
-        "[bold]Pano Chat[/bold]\n"
-        "[dim]Sage 负责对话 | Coder 负责编程 | evolve [提示] 触发进化[/dim]\n"
-        "[dim]quit 退出[/dim]",
+        "[bold]Pano Chat[/bold] v2.95\n"
+        "[dim]Chat Agent 理解意图 → Planner 设计方案 → Coder 执行[/dim]\n"
+        "[dim]Reviewer 独立审阅 | quit 退出[/dim]",
         border_style="cyan",
     ))
 
@@ -147,37 +151,9 @@ def chat(
         console.print(f"[dim]{text}[/dim]")
 
     async def _run() -> None:
-        from pano.core.sage import sage_respond
-        from pano.genome.agent import _parse_evolve_trigger
+        from pano.core.chat_agent import chat_agent_decide
 
-        sage_history: list[dict] = []
-
-        async def on_evolve(hint: str = "") -> None:
-            hint_display = f" ({hint})" if hint else ""
-            console.print(
-                f"\n[yellow]触发进化{hint_display}...[/yellow]\n"
-            )
-            from pano.core.evolver import evolve as do_evolve
-
-            result = await do_evolve(
-                config=config, hint=hint, on_text=on_tool,
-            )
-            gen = result.get("generation", "?")
-            if result.get("success"):
-                rv = result.get("reviewer", {})
-                rv_info = f" | reviewer: {rv.get('verdict', '?')}" if rv else ""
-                console.print(
-                    f"[green]Gen{gen} 进化成功{rv_info}[/green]"
-                )
-                console.print(
-                    "[dim]建议重启 chat 以加载新代码。[/dim]\n"
-                )
-            else:
-                reason = result.get("reviewer_reason", "")
-                extra = f" — {reason[:60]}" if reason else ""
-                console.print(
-                    f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n"
-                )
+        chat_history: list[dict] = []
 
         while True:
             try:
@@ -188,80 +164,56 @@ def chat(
             if not user_msg or user_msg.lower() in ("quit", "exit", "bye"):
                 break
 
-            is_trigger, hint = _parse_evolve_trigger(user_msg)
-            if is_trigger:
-                try:
-                    await on_evolve(hint)
-                except Exception as e:
-                    console.print(f"[red]进化异常: {e}[/red]")
-                continue
+            decision = await chat_agent_decide(
+                user_msg, config=config, chat_history=chat_history,
+            )
 
-            is_coding = _is_coding_request(user_msg)
+            action = decision.get("action", "respond")
 
-            if is_coding:
-                console.print("[dim]Coder 接手...[/dim]")
-                from pano.core.runner import run_agent
+            if action == "respond":
+                msg = decision.get("message", "")
+                console.print(f"\n[bold cyan]Chat:[/bold cyan] {msg}")
+                chat_history.append({"role": "user", "content": user_msg})
+                chat_history.append({"role": "assistant", "content": msg})
 
-                coder_final: list[str] = []
-
-                def on_coder(text: str) -> None:
-                    coder_final.clear()
-                    coder_final.append(text)
-                    if text.startswith("  →"):
-                        console.print(f"[dim]{text}[/dim]")
-
-                result = await run_agent(
-                    user_msg,
-                    workspace=workspace,
-                    on_text=on_coder,
-                    model_preset=model,
-                )
-                output = result.get("output", "")
-                if output:
-                    console.print(f"\n[bold green]Coder:[/bold green] {output}")
+            elif action == "delegate_planner":
+                task_desc = decision.get("task", user_msg)
+                ctx = decision.get("context", "")
                 console.print(
-                    f"[dim]Turns: {result.get('turns', 0)} | "
-                    f"Tokens: {result.get('input_tokens', 0)}+"
-                    f"{result.get('output_tokens', 0)}[/dim]"
+                    f"\n[dim]Chat Agent → Planner: {task_desc[:80]}[/dim]"
                 )
-                sage_history.append({"role": "user", "content": user_msg})
-                sage_history.append({
+                output = await _run_planner_coder(
+                    task=task_desc,
+                    task_context=ctx,
+                    workspace=workspace,
+                    model=model,
+                    config=config,
+                    on_text=on_tool,
+                )
+                console.print(
+                    f"\n[bold green]Coder 完成:[/bold green] {output}"
+                )
+                chat_history.append({"role": "user", "content": user_msg})
+                chat_history.append({
                     "role": "assistant",
                     "content": f"[Coder 完成] {output[:200]}",
                 })
-            else:
-                try:
-                    response = await sage_respond(
-                        user_msg,
-                        config=config,
-                        chat_history=sage_history,
-                    )
-                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {response}")
-                    sage_history.append({"role": "user", "content": user_msg})
-                    sage_history.append({"role": "assistant", "content": response})
-                except Exception as e:
-                    console.print(f"[red]Sage 异常: {e}[/red]")
 
-        try:
-            from pano.genome.memory import save
+            elif action == "delegate_evolve":
+                hint = decision.get("hint", "")
+                console.print(
+                    f"\n[yellow]触发进化: {hint or '自主'}[/yellow]\n"
+                )
+                await _run_evolve(
+                    hint=hint, config=config, on_text=on_tool,
+                )
+                chat_history.append({"role": "user", "content": user_msg})
+                chat_history.append({
+                    "role": "assistant",
+                    "content": f"[进化完成] hint={hint}",
+                })
 
-            if sage_history:
-                user_msgs = [
-                    m["content"][:60]
-                    for m in sage_history
-                    if m.get("role") == "user"
-                ][-3:]
-                sage_msgs = [
-                    m["content"][:60]
-                    for m in sage_history
-                    if m.get("role") == "assistant"
-                ][-2:]
-                summary = f"用户: {'; '.join(user_msgs)}"
-                if sage_msgs:
-                    summary += f" | 回复: {'; '.join(sage_msgs)}"
-                save("chat", summary)
-        except Exception:
-            pass
+        _save_chat_memory(chat_history)
 
     try:
         asyncio.run(_run())
@@ -273,27 +225,95 @@ def chat(
     console.print("\n[dim]对话结束。[/dim]")
 
 
-def _is_coding_request(text: str) -> bool:
-    """Heuristic: detect if user wants a coding task (→ Coder) vs conversation (→ Sage).
+async def _run_planner_coder(
+    *,
+    task: str,
+    task_context: str,
+    workspace: str,
+    model: str,
+    config: dict,
+    on_text: Any = None,
+) -> str:
+    """Planner designs plan, then invokes Coder. Returns Coder output."""
+    from pano.core.planner import invoke_coder, plan_task
 
-    Uses verb+object patterns rather than single keywords to reduce false positives.
-    E.g. "我是测试用户" should NOT trigger, but "帮我写测试" should.
-    """
-    import re
-
-    action_patterns = (
-        r"(写|创建|修改|修复|实现|编写|开发|生成|添加|删除|重构).{0,4}"
-        r"(代码|文件|函数|类|模块|脚本|测试|功能|接口|页面)",
-        r"帮我.{0,6}(写|改|修|建|做|搞|弄|跑|装|删|搜|查|找)",
-        r"(write|create|fix|implement|build|generate|add|remove|refactor)\s",
-        r"(运行|执行|跑).{0,4}(命令|脚本|测试|程序)",
-        r"(读取?|打开|查看).{0,2}文件",
-        r"(搜索?|搜一下|查一下|上网|search).{0,6}(新闻|信息|资料|文档|最新)",
+    console.print("[dim] [planner] 设计方案中...[/dim]")
+    plan = await plan_task(
+        task=task, task_context=task_context, config=config,
     )
-    for pat in action_patterns:
-        if re.search(pat, text, re.IGNORECASE):
-            return True
-    return False
+    if plan and plan != task:
+        preview = plan[:100].replace("\n", " ")
+        console.print(f"[dim] [planner] {preview}...[/dim]")
+
+    console.print("[dim] [coder] 执行中...[/dim]")
+
+    coder_lines: list[str] = []
+
+    def on_coder(text: str) -> None:
+        coder_lines.append(text)
+        if text.startswith("  →"):
+            console.print(f"[dim]{text}[/dim]")
+
+    result = await invoke_coder(
+        plan=plan,
+        config=config,
+        workspace=workspace,
+        on_text=on_coder,
+    )
+
+    output = result.get("output", "")
+    console.print(
+        f"[dim]Turns: {result.get('turns', 0)} | "
+        f"Tokens: {result.get('input_tokens', 0)}+"
+        f"{result.get('output_tokens', 0)}[/dim]"
+    )
+    return output
+
+
+async def _run_evolve(
+    *,
+    hint: str,
+    config: dict,
+    on_text: Any = None,
+) -> None:
+    """Trigger evolution pipeline."""
+    from pano.core.evolver import evolve as do_evolve
+
+    result = await do_evolve(config=config, hint=hint, on_text=on_text)
+    gen = result.get("generation", "?")
+    if result.get("success"):
+        rv = result.get("reviewer", {})
+        rv_info = f" | reviewer: {rv.get('verdict', '?')}" if rv else ""
+        console.print(f"[green]Gen{gen} 进化成功{rv_info}[/green]")
+        console.print("[dim]建议重启 chat 以加载新代码。[/dim]\n")
+    else:
+        reason = result.get("reviewer_reason", "")
+        extra = f" — {reason[:60]}" if reason else ""
+        console.print(f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n")
+
+
+def _save_chat_memory(chat_history: list[dict]) -> None:
+    """Save chat summary to cross-dialogue memory on exit."""
+    try:
+        from pano.genome.memory import save
+
+        if chat_history:
+            user_msgs = [
+                m["content"][:60]
+                for m in chat_history
+                if m.get("role") == "user"
+            ][-3:]
+            assistant_msgs = [
+                m["content"][:60]
+                for m in chat_history
+                if m.get("role") == "assistant"
+            ][-2:]
+            summary = f"用户: {'; '.join(user_msgs)}"
+            if assistant_msgs:
+                summary += f" | 回复: {'; '.join(assistant_msgs)}"
+            save("chat", summary)
+    except Exception:
+        pass
 
 
 # ---- evolve ----
@@ -315,7 +335,7 @@ def evolve(
     ] = "",
 ) -> None:
     """Trigger one round of self-evolution."""
-    console.print("[bold]Pano Evolution[/bold]")
+    console.print("[bold]Pano Evolution[/bold] (Planner → Coder → Reviewer)")
     if hint:
         console.print(f"[bold]Hint:[/bold] {hint}")
     console.print()
@@ -390,7 +410,11 @@ def log(
         entry = json.loads(line)
         gen = entry.get("generation", "?")
         ts = entry.get("timestamp", "?")[:19]
-        ok = "[green]OK[/green]" if not entry.get("reverted") else "[red]FAIL[/red]"
+        ok = (
+            "[green]OK[/green]"
+            if not entry.get("reverted")
+            else "[red]FAIL[/red]"
+        )
         hint_short = (entry.get("hint", "") or "")[:40]
         extra = f'  "{hint_short}"' if hint_short else ""
 

@@ -101,4 +101,4 @@ def test_log_no_file():
 def test_chat_help():
     result = runner.invoke(app, ["chat", "--help"])
     assert result.exit_code == 0
-    assert "dialogue" in result.output.lower() or "chat" in result.output.lower()
+    assert "chat" in result.output.lower() or "dialogue" in result.output.lower()

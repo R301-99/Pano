@@ -13,7 +13,8 @@ def test_core_modules_exist(project_root: Path):
     assert (core / "constitution.py").exists()
     assert (core / "git_ops.py").exists()
     assert (core / "reviewer.py").exists()
-    assert (core / "sage.py").exists()
+    assert (core / "chat_agent.py").exists()
+    assert (core / "planner.py").exists()
     assert (core / "context.py").exists()
 
 

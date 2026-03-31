@@ -14,7 +14,8 @@ from pano.core.context import (
 def test_project_meta_contains_key_concepts():
     meta = build_project_meta()
     assert "Pano" in meta
-    assert "Sage" in meta
+    assert "Chat Agent" in meta
+    assert "Planner" in meta
     assert "Reviewer" in meta
     assert "Coder" in meta
 
