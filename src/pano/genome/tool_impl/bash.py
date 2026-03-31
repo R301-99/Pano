@@ -16,11 +16,22 @@ async def bash_tool(
     timeout: int = 30,
 ) -> ToolResult:
     """Execute a shell command with allowlist check + timeout."""
-    first_token = shlex.split(command)[0] if command.strip() else ""
+    if not command.strip():
+        return ToolResult(success=False, error="空命令")
+
+    try:
+        first_token = shlex.split(command)[0]
+    except ValueError:
+        tokens = command.strip().split()
+        first_token = tokens[0] if tokens else ""
+
     if first_token not in allowed_commands:
         return ToolResult(
             success=False,
-            error=f"命令 '{first_token}' 不在白名单中。允许：{', '.join(allowed_commands)}",
+            error=(
+                f"命令 '{first_token}' 不在白名单中。"
+                f"允许：{', '.join(allowed_commands)}"
+            ),
         )
 
     try:
@@ -30,11 +41,16 @@ async def bash_tool(
             stderr=asyncio.subprocess.PIPE,
             cwd=workspace,
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, stderr = await asyncio.wait_for(
+            proc.communicate(), timeout=timeout
+        )
     except TimeoutError:
         proc.kill()
         await proc.communicate()
-        return ToolResult(success=False, error=f"命令超时（{timeout}s）已强杀：{command}")
+        return ToolResult(
+            success=False,
+            error=f"命令超时（{timeout}s）已强杀：{command[:80]}",
+        )
     except Exception as e:
         return ToolResult(success=False, error=str(e))
 

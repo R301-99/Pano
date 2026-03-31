@@ -67,7 +67,9 @@ def test_evolve_with_hint():
     }
     with patch("pano.core.evolver.evolve", new_callable=AsyncMock) as m:
         m.return_value = mock_result
-        result = runner.invoke(app, ["evolve", "--hint", "improve compression"])
+        result = runner.invoke(
+            app, ["evolve", "--hint", "improve compression"]
+        )
     assert result.exit_code == 0
     assert "improve compression" in result.output
 
@@ -81,7 +83,6 @@ def test_evolve_with_reviewer_info():
         "reviewer": {
             "verdict": "pass",
             "reason": "Good improvement",
-            "rounds": 1,
         },
     }
     with patch("pano.core.evolver.evolve", new_callable=AsyncMock) as m:

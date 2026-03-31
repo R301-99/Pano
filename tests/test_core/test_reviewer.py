@@ -1,8 +1,12 @@
-"""Tests for reviewer — JSON parsing and review result handling."""
+"""Tests for reviewer — JSON parsing, review result handling, and path normalization."""
 
 from __future__ import annotations
 
-from pano.core.reviewer import _extract_json, _parse_review_response
+from pano.core.reviewer import (
+    _extract_json,
+    _normalize_genome_path,
+    _parse_review_response,
+)
 
 
 def test_extract_json_plain():
@@ -19,10 +23,10 @@ def test_extract_json_markdown():
 
 
 def test_extract_json_with_surrounding_text():
-    text = 'Here is my review:\n{"verdict": "rework", "reason": "needs work"}\nDone.'
+    text = 'Here is my review:\n{"verdict": "tweak", "reason": "needs work"}\nDone.'
     data = _extract_json(text)
     assert data is not None
-    assert data["verdict"] == "rework"
+    assert data["verdict"] == "tweak"
 
 
 def test_extract_json_unparseable():
@@ -38,57 +42,84 @@ def test_extract_json_nested():
 
 def test_parse_review_pass():
     content = '{"verdict": "pass", "reason": "Good", "tweaks": []}'
-    result = _parse_review_response(content, 1)
+    result = _parse_review_response(content)
     assert result.verdict == "pass"
     assert result.reason == "Good"
     assert result.tweaks == []
-    assert result.round_num == 1
 
 
-def test_parse_review_rework():
-    content = '{"verdict": "rework", "reason": "needs improvement", "guidance": "fix naming"}'
-    result = _parse_review_response(content, 1)
-    assert result.verdict == "rework"
-    assert result.guidance == "fix naming"
+def test_parse_review_tweak():
+    content = (
+        '{"verdict": "tweak", "reason": "minor fix", '
+        '"tweaks": [{"file": "a.py", "search": "old", "replace": "new"}]}'
+    )
+    result = _parse_review_response(content)
+    assert result.verdict == "tweak"
+    assert len(result.tweaks) == 1
 
 
 def test_parse_review_reject():
     content = '{"verdict": "reject", "reason": "harmful change"}'
-    result = _parse_review_response(content, 1)
+    result = _parse_review_response(content)
     assert result.verdict == "reject"
 
 
-def test_parse_review_rework_round2_becomes_reject():
-    content = '{"verdict": "rework", "reason": "still needs work"}'
-    result = _parse_review_response(content, 2)
+def test_parse_review_rework_becomes_reject():
+    content = '{"verdict": "rework", "reason": "needs work"}'
+    result = _parse_review_response(content)
     assert result.verdict == "reject"
 
 
 def test_parse_review_unknown_verdict_defaults_pass():
     content = '{"verdict": "maybe", "reason": "unsure"}'
-    result = _parse_review_response(content, 1)
+    result = _parse_review_response(content)
     assert result.verdict == "pass"
 
 
 def test_parse_review_unparseable_defaults_pass():
-    result = _parse_review_response("I can't decide", 1)
+    result = _parse_review_response("I can't decide")
     assert result.verdict == "pass"
     assert "解析失败" in result.reason
 
 
-def test_parse_review_with_tweaks():
+def test_parse_review_pass_with_tweaks_becomes_tweak():
     content = (
-        '{"verdict": "pass", "reason": "minor fix", '
+        '{"verdict": "pass", "reason": "small fix needed", '
         '"tweaks": [{"file": "a.py", "search": "old", "replace": "new"}]}'
     )
-    result = _parse_review_response(content, 1)
-    assert result.verdict == "pass"
-    assert len(result.tweaks) == 1
-    assert result.tweaks[0]["file"] == "a.py"
+    result = _parse_review_response(content)
+    assert result.verdict == "tweak"
 
 
 def test_parse_review_tweaks_as_string_ignored():
     content = '{"verdict": "pass", "reason": "ok", "tweaks": "fix the naming"}'
-    result = _parse_review_response(content, 1)
+    result = _parse_review_response(content)
     assert result.verdict == "pass"
     assert result.tweaks == []
+
+
+# ---- Path normalization ----
+
+
+def test_normalize_genome_path_already_relative():
+    assert _normalize_genome_path("compress.py") == "compress.py"
+
+
+def test_normalize_genome_path_strip_src_prefix():
+    assert _normalize_genome_path("src/pano/genome/compress.py") == "compress.py"
+
+
+def test_normalize_genome_path_nested():
+    assert (
+        _normalize_genome_path("src/pano/genome/tool_impl/bash.py")
+        == "tool_impl/bash.py"
+    )
+
+
+def test_normalize_genome_path_absolute():
+    p = "/Users/dev/Workspace/Pano/src/pano/genome/compress.py"
+    assert _normalize_genome_path(p) == "compress.py"
+
+
+def test_normalize_genome_path_tool_impl_relative():
+    assert _normalize_genome_path("tool_impl/web_search.py") == "tool_impl/web_search.py"

@@ -8,7 +8,6 @@ from unittest.mock import patch
 from pano.core.evolver import (
     _build_evolution_messages,
     _build_repair_prompt,
-    _build_rework_prompt,
     _next_generation,
     _read_genome_source,
 )
@@ -69,7 +68,14 @@ def test_build_evolution_messages_no_hint():
     assert "审阅上方源代码" in task
 
 
-def test_build_rework_prompt():
-    prompt = _build_rework_prompt("fix the naming conventions")
-    assert "Reviewer" in prompt
-    assert "fix the naming conventions" in prompt
+def test_build_evolution_messages_with_plan():
+    system, task = _build_evolution_messages(
+        genome_source="src",
+        recent_evo_log="log",
+        recent_work_log="wlog",
+        hint="improve X",
+        task_plan="### 改进目标\n优化 X\n### 修改方案\n...",
+    )
+    assert "Reviewer 制定的任务计划" in task
+    assert "严格按照" in task
+    assert "改进目标" in task

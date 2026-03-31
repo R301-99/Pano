@@ -133,43 +133,84 @@ def chat(
     ] = "",
 ) -> None:
     """Start interactive multi-turn dialogue."""
-    console.print("[bold]Pano 对话模式[/bold]")
     console.print(
-        "[dim]输入 quit 退出 | 输入 evolve 触发进化[/dim]\n"
+        "[bold cyan]╭──────────────────────────╮[/bold cyan]"
+    )
+    console.print(
+        "[bold cyan]│[/bold cyan]   [bold]Pano 对话模式[/bold]"
+        "         [bold cyan]│[/bold cyan]"
+    )
+    console.print(
+        "[bold cyan]╰──────────────────────────╯[/bold cyan]"
+    )
+    console.print(
+        "[dim]quit 退出 | evolve [提示] 触发进化[/dim]\n"
     )
 
     config = _build_config(model)
 
-    def on_text(text: str) -> None:
-        console.print(text)
+    def on_tool(text: str) -> None:
+        console.print(f"[dim]{text}[/dim]")
+
+    def on_response(text: str) -> None:
+        console.print(f"\n[bold green]Pano:[/bold green] {text}")
+
+    def on_agent_text(text: str) -> None:
+        """Route: tool calls are dim, final responses are green-prefixed."""
+        if text.startswith("  →"):
+            on_tool(text)
+        else:
+            on_response(text)
 
     async def _run() -> None:
-        async def on_evolve() -> None:
-            console.print("\n[yellow]触发进化...[/yellow]\n")
+        async def on_evolve(hint: str = "") -> None:
+            console.print()
+            hint_display = f" ({hint})" if hint else ""
+            console.print(
+                f"[yellow]触发进化{hint_display}...[/yellow]\n"
+            )
             from pano.core.evolver import evolve as do_evolve
 
-            result = await do_evolve(config=config, on_text=on_text)
+            result = await do_evolve(
+                config=config, hint=hint, on_text=on_tool,
+            )
             gen = result.get("generation", "?")
             if result.get("success"):
+                rv = result.get("reviewer", {})
+                rv_info = ""
+                if rv:
+                    rv_info = (
+                        f"  reviewer: {rv.get('verdict', '?')}"
+                    )
                 console.print(
-                    f"[green]Gen{gen} 进化成功！"
-                    f"建议重启以加载新代码。[/green]\n"
+                    f"[green]Gen{gen} 进化成功！{rv_info}[/green]"
+                )
+                console.print(
+                    "[dim]建议重启 chat 以加载新代码。[/dim]\n"
                 )
             else:
+                reason = result.get("reviewer_reason", "")
+                extra = f" — {reason[:60]}" if reason else ""
                 console.print(
-                    f"[red]Gen{gen} 进化失败并已回滚。[/red]\n"
+                    f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n"
                 )
 
         from pano.core.runner import chat_agent
 
         await chat_agent(
             workspace=workspace,
-            on_text=on_text,
+            on_text=on_agent_text,
             on_evolve=on_evolve,
             model_preset=model,
         )
 
-    asyncio.run(_run())
+    try:
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:
+        console.print(f"\n[red]异常退出: {e}[/red]")
+
     console.print("\n[dim]对话结束。[/dim]")
 
 
@@ -204,18 +245,17 @@ def evolve(
 
     from pano.core.evolver import evolve as do_evolve
 
-    result = asyncio.run(do_evolve(config=config, hint=hint, on_text=on_text))
+    result = asyncio.run(
+        do_evolve(config=config, hint=hint, on_text=on_text)
+    )
 
     console.print()
     gen = result.get("generation", "?")
     if result.get("success"):
-        attempt = result.get("attempt", 1)
-        diff = result.get("diff_summary", "")
-        msg = f"[green]Gen{gen} 进化成功"
-        if attempt and attempt > 1:
-            msg += f"（第{attempt}次尝试）"
-        msg += "[/green]"
+        msg = f"[green]Gen{gen} 进化成功[/green]"
         console.print(msg)
+
+        diff = result.get("diff_summary", "")
         if diff:
             console.print(f"[dim]{diff}[/dim]")
         console.print(
@@ -226,10 +266,7 @@ def evolve(
         if reviewer:
             rv = reviewer.get("verdict", "n/a")
             rr = reviewer.get("reason", "")[:80]
-            rn = reviewer.get("rounds", 0)
-            console.print(
-                f"[dim]Reviewer: {rv} ({rn} rounds) — {rr}[/dim]"
-            )
+            console.print(f"[dim]Reviewer: {rv} — {rr}[/dim]")
     else:
         all_violations = result.get("all_violations", [])
         attempts = result.get("attempts", 1)
@@ -242,7 +279,7 @@ def evolve(
             console.print(f"  [red]Reviewer: {rv} — {rr}[/red]")
         if all_violations:
             last = all_violations[-1]
-            for v in last:
+            for v in last[:3]:
                 console.print(f"  [red]{v}[/red]")
         raise typer.Exit(1)
 
@@ -272,11 +309,9 @@ def log(
         entry = json.loads(line)
         gen = entry.get("generation", "?")
         ts = entry.get("timestamp", "?")[:19]
-        passed = "✓" if entry.get("test_passed") else "✗"
-        attempt = entry.get("attempt", entry.get("attempts", ""))
+        passed = "[green]OK[/green]" if not entry.get("reverted") else "[red]FAIL[/red]"
         hint_short = (entry.get("hint", "") or "")[:40]
-        extra = f"  [{hint_short}]" if hint_short else ""
-        attempt_info = f"  attempt={attempt}" if attempt else ""
+        extra = f'  "{hint_short}"' if hint_short else ""
 
         reviewer = entry.get("reviewer")
         rev_info = ""
@@ -284,6 +319,6 @@ def log(
             rev_info = f"  rev={reviewer.get('verdict', '?')}"
 
         console.print(
-            f"  gen{gen}  {ts}  {passed}"
-            f"{attempt_info}{rev_info}{extra}"
+            f"  Gen{gen}  {ts}  {passed}"
+            f"{rev_info}{extra}"
         )

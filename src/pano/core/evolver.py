@@ -1,15 +1,13 @@
-"""Evolver — the evolution loop engine (v2 with reviewer integration).
+"""Evolver — the evolution loop engine (v2.1 with reviewer planner + reviewer gate).
 
 Flow:
 1. Read context (genome source + evo log + work log + memory)
 2. Git snapshot
-3. Evolution agent modifies code (max N pytest fix attempts)
-4. pytest passes -> Reviewer (up to 2 rounds)
-   a. rework -> agent redoes -> pytest -> Reviewer Round 2
-   b. pass (+ tweaks) -> apply tweaks -> pytest -> self-check -> commit
-   c. reject -> revert
-5. Agent self-check (iron law 3)
-6. Commit + log + save memory
+3. Reviewer plans task (if hint given + reviewer enabled)
+4. Coder executes plan (max N pytest fix attempts)
+5. Reviewer reviews diff → pass / tweak(once) / reject
+6. Agent self-check (iron law 3)
+7. Commit + log + save memory
 """
 
 from __future__ import annotations
@@ -42,7 +40,7 @@ async def evolve(
     hint: str = "",
     on_text: Any = None,
 ) -> dict[str, Any]:
-    """Execute one round of evolution with reviewer integration."""
+    """Execute one round of evolution: plan → code → review → commit."""
     generation = _next_generation()
     max_fix_attempts = config.get("evolution", {}).get("max_attempts", 3)
 
@@ -52,11 +50,33 @@ async def evolve(
 
     snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
 
+    # --- Phase 0: Reviewer plans (if enabled + hint given) ---
+    reviewer_cfg = config.get("reviewer", {})
+    task_plan = ""
+
+    if reviewer_cfg.get("enabled", True) and hint:
+        if on_text:
+            on_text(" [planner] 规划中...")
+
+        from pano.core.reviewer import plan as reviewer_plan
+
+        task_plan = await reviewer_plan(
+            hint=hint,
+            config=config,
+            genome_summary=genome_source[:3000],
+            evolution_history=recent_evo_log,
+        )
+        if on_text and task_plan:
+            preview = task_plan[:120].replace("\n", " ")
+            on_text(f" [planner] {preview}...")
+
+    # --- Phase 1: Coder modifies code + pytest fix loop ---
     system_prompt, task = _build_evolution_messages(
         genome_source=genome_source,
         recent_evo_log=recent_evo_log,
         recent_work_log=recent_work_log,
         hint=hint,
+        task_plan=task_plan,
     )
 
     from pano.genome.agent import run
@@ -64,7 +84,6 @@ async def evolve(
     evo_config = dict(config)
     evo_config["agent"] = dict(config.get("agent", {}))
 
-    # --- Phase 1: agent modifies code + pytest fix loop ---
     agent_reasoning = ""
     all_violations: list[list[str]] = []
     pytest_passed = False
@@ -76,7 +95,7 @@ async def evolve(
             )
             if on_text:
                 on_text(
-                    f"\n[fix {fix_attempt}/{max_fix_attempts}] 修复中..."
+                    f" [fix {fix_attempt}/{max_fix_attempts}] 修复中..."
                 )
             result = await run(
                 repair_task,
@@ -114,17 +133,14 @@ async def evolve(
         _save_memory_on_evolve(generation, success=False)
         return {"success": False, "generation": generation, **record}
 
-    # --- Phase 2: Reviewer ---
-    reviewer_cfg = config.get("reviewer", {})
+    # --- Phase 2: Reviewer reviews ---
     review_info: dict[str, Any] = {}
 
     if reviewer_cfg.get("enabled", True):
-        review_info = await _run_reviewer_loop(
+        review_info = await _run_reviewer(
             snapshot_ref=snapshot_ref,
             agent_reasoning=agent_reasoning,
             config=config,
-            evo_config=evo_config,
-            system_prompt=system_prompt,
             on_text=on_text,
         )
         if not review_info.get("accepted", False):
@@ -175,7 +191,6 @@ async def evolve(
         "reviewer": {
             "verdict": review_info.get("verdict", "n/a"),
             "reason": review_info.get("reason", ""),
-            "rounds": review_info.get("rounds_used", 0),
         }
         if review_info
         else None,
@@ -185,130 +200,78 @@ async def evolve(
     return {"success": True, "generation": generation, **record}
 
 
-# ---- Reviewer integration ----
+# ---- Reviewer integration (single round) ----
 
 
-async def _run_reviewer_loop(
+async def _run_reviewer(
     *,
     snapshot_ref: str,
     agent_reasoning: str,
     config: dict[str, Any],
-    evo_config: dict[str, Any],
-    system_prompt: str,
     on_text: Any = None,
 ) -> dict[str, Any]:
-    """Run the reviewer loop (up to max_rounds)."""
+    """Run the reviewer: one review, optional one tweak. No rework."""
     from pano.core.reviewer import apply_tweaks, review
-
-    reviewer_cfg = config.get("reviewer", {})
-    max_rounds = reviewer_cfg.get("max_rounds", 2)
 
     diff_text = diff_from(snapshot_ref)
     genome_summary = _read_genome_source()
     evo_history = _read_recent_evolution_log(config)
 
-    for round_num in range(1, max_rounds + 1):
+    if on_text:
+        on_text(" [reviewer] 审阅中...")
+
+    review_result = await review(
+        diff=diff_text,
+        reasoning=agent_reasoning,
+        config=config,
+        genome_summary=genome_summary,
+        evolution_history=evo_history,
+    )
+
+    verdict = review_result.verdict
+    reason_short = review_result.reason[:100]
+    if on_text:
+        on_text(f"  Reviewer: {verdict} — {reason_short}")
+
+    if verdict == "pass":
+        return {
+            "accepted": True,
+            "verdict": "pass",
+            "reason": review_result.reason,
+        }
+
+    if verdict == "reject":
+        return {
+            "accepted": False,
+            "verdict": "reject",
+            "reason": review_result.reason,
+        }
+
+    # verdict == "tweak": apply once, then accept or reject
+    if on_text:
+        on_text("  [reviewer] 微调中...")
+    ok, errors = await apply_tweaks(
+        review_result.tweaks, str(GENOME_DIR)
+    )
+    if errors and on_text:
+        for e in errors:
+            on_text(f"  [tweak] {e}")
+
+    passed, violations = check_quick(snapshot_ref)
+    if not passed:
         if on_text:
-            on_text(f"\n[reviewer round {round_num}] 审阅中...")
-
-        review_result = await review(
-            diff=diff_text,
-            reasoning=agent_reasoning,
-            config=config,
-            genome_summary=genome_summary,
-            evolution_history=evo_history,
-            round_num=round_num,
-        )
-
-        if on_text:
-            verdict_str = review_result.verdict
-            reason_str = review_result.reason[:80]
-            on_text(f"  Reviewer: {verdict_str} — {reason_str}")
-
-        if review_result.verdict == "pass":
-            if review_result.tweaks:
-                if on_text:
-                    on_text("  Reviewer 微调中...")
-                _, errors = await apply_tweaks(
-                    review_result.tweaks, str(GENOME_DIR)
-                )
-                if errors and on_text:
-                    for e in errors:
-                        on_text(f"  [tweak error] {e}")
-
-                passed, violations = check_quick(snapshot_ref)
-                if not passed:
-                    if on_text:
-                        for v in violations:
-                            on_text(f"  [!] {v}")
-                    return {
-                        "accepted": False,
-                        "verdict": "reject",
-                        "reason": "Reviewer 微调后 pytest 失败",
-                        "rounds_used": round_num,
-                    }
-
-            return {
-                "accepted": True,
-                "verdict": "pass",
-                "reason": review_result.reason,
-                "rounds_used": round_num,
-            }
-
-        if review_result.verdict == "reject":
-            return {
-                "accepted": False,
-                "verdict": "reject",
-                "reason": review_result.reason,
-                "rounds_used": round_num,
-            }
-
-        # verdict == "rework"
-        if round_num >= max_rounds:
-            return {
-                "accepted": False,
-                "verdict": "reject",
-                "reason": (
-                    f"Reviewer 打回但已达最大轮次: "
-                    f"{review_result.reason}"
-                ),
-                "rounds_used": round_num,
-            }
-
-        rework_prompt = _build_rework_prompt(review_result.guidance)
-        if on_text:
-            on_text("  Agent 按 reviewer 指导重做...")
-
-        from pano.genome.agent import run
-
-        rework_result = await run(
-            rework_prompt,
-            config=evo_config,
-            workspace=str(GENOME_DIR),
-            on_text=on_text,
-            system_prompt=system_prompt,
-        )
-        agent_reasoning = rework_result.get("output", "")
-
-        passed, violations = check_quick(snapshot_ref)
-        if not passed:
-            if on_text:
-                for v in violations:
-                    on_text(f"  [!] {v}")
-            return {
-                "accepted": False,
-                "verdict": "reject",
-                "reason": "Rework 后 pytest 失败",
-                "rounds_used": round_num,
-            }
-
-        diff_text = diff_from(snapshot_ref)
+            for v in violations:
+                on_text(f"  [!] {v}")
+        return {
+            "accepted": False,
+            "verdict": "reject",
+            "reason": "微调后 pytest 失败，弃用此次进化",
+        }
 
     return {
         "accepted": True,
-        "verdict": "pass",
-        "reason": "默认通过",
-        "rounds_used": max_rounds,
+        "verdict": "tweak+pass",
+        "reason": review_result.reason,
     }
 
 
@@ -321,11 +284,9 @@ def _build_evolution_messages(
     recent_evo_log: str,
     recent_work_log: str,
     hint: str,
+    task_plan: str = "",
 ) -> tuple[str, str]:
-    """Build (system_prompt, user_task) for evolution.
-
-    Separates system prompt from context so run() can set them properly.
-    """
+    """Build (system_prompt, user_task) for evolution."""
     system = load_evolution_prompt()
 
     sections: list[str] = []
@@ -333,7 +294,12 @@ def _build_evolution_messages(
     sections.append("## 近期进化日志\n\n" + recent_evo_log)
     sections.append("## 近期工作日志\n\n" + recent_work_log)
 
-    if hint:
+    if task_plan:
+        sections.append(
+            f"## Reviewer 制定的任务计划\n\n{task_plan}\n\n"
+            "请严格按照上述计划执行修改。"
+        )
+    elif hint:
         sections.append(f"## 人类提示\n\n{hint}")
     else:
         sections.append(
@@ -355,14 +321,6 @@ def _build_repair_prompt(violations: list[str], attempt: int) -> str:
         "注意：不要重新开始，基于当前状态继续修复。"
     )
     return "\n".join(lines)
-
-
-def _build_rework_prompt(guidance: str) -> str:
-    """Build a prompt for the agent to rework based on reviewer guidance."""
-    return (
-        f"Reviewer 要求你重做修改。以下是审阅意见：\n\n{guidance}\n\n"
-        "请基于当前代码状态，按照审阅意见重新修改。"
-    )
 
 
 # ---- Context readers ----

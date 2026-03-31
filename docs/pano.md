@@ -330,29 +330,48 @@ Seed 1.0 完成后，在 `seed-2.0` 分支上进行了全面重构，验证了�
 | 跨对话记忆 | memory.py + logs/memory.jsonl | 上下文跨 Session 持久化 |
 | Reviewer agent | reviewer.py (独立 LLM 上下文) | 进化质量把关，两轮 review 协议 |
 
-### 9.3 Reviewer 设计要点
+### 9.3 Reviewer 设计要点（v2.1 更新）
 
-- 在 pytest 通过**之后**介入——审的是"代码能跑但改得好不好"
+**角色重定位**：从 "多轮审阅者" 变为 "规划师 + 质量门"
+
+- **前置规划**（plan）：接收 hint → 分析代码全景 + 进化历史 → 输出结构化任务计划
+- **后置审阅**（review）：单轮制，pass / tweak(一次) / reject。不再打回重做
 - 使用完全独立的 LLM 上下文（不共享进化 agent 对话历史）
-- 两轮协议：Round 1 可 rework/pass/reject；Round 2 只可 pass/reject
-- 微调能力：pass + tweaks → 使用 edit_file 应用微调 → 重跑 pytest
-- 故障降级：reviewer 调用失败时默认 pass，不阻塞进化
+- 微调能力：tweak → apply_tweaks（路径自动归一化） → 重跑 pytest → 如果仍失败则弃用
+- 故障降级：调用失败时默认 pass，不阻塞进化
 - 模型可配置，默认 qwen-plus
 
-### 9.4 进化循环 v2 全景
+### 9.4 进化循环 v2.1 全景
 
 ```
 evolve()
-  ├─ 1. 读取上下文（genome 源码 + 进化日志 + 工作日志 + memory）
-  ├─ 2. git snapshot
-  ├─ 3. 进化 agent 修改代码（最多 3 次 pytest 修复）
-  ├─ 4. pytest 通过 → Reviewer
-  │     ├─ rework → agent 重做 → pytest → Reviewer Round 2
-  │     ├─ pass (+ tweaks) → apply tweaks → pytest → commit
+  ├─ 0. 读取上下文 + git snapshot
+  ├─ 1. Reviewer 规划（如有 hint → plan() → 任务计划）
+  ├─ 2. Coder 按计划修改代码（最多 3 次 pytest 修复）
+  ├─ 3. pytest 通过 → Reviewer 审阅
+  │     ├─ pass → self-check → commit
+  │     ├─ tweak → apply tweaks → re-pytest → pass 或 reject
   │     └─ reject → revert
-  ├─ 5. agent 自检（铁律3）
-  └─ 6. commit + 记录进化日志 + 保存 memory
+  ├─ 4. agent 自检（铁律3）
+  └─ 5. commit + 记录进化日志 + 保存 memory
 ```
+
+### 9.5 Seed 2.1 真机使用修复清单
+
+基于 `pano chat` 实际交互发现的 20+ 问题：
+
+| 类别 | 问题 | 修复 |
+|------|------|------|
+| 致命 Bug | bash_tool shlex.split 引号崩溃 | try/except 降级到 str.split |
+| 致命 Bug | Reviewer tweaks 路径不匹配 | _normalize_genome_path 自动剥离前缀 |
+| 致命 Bug | Chat session 异常不恢复 | try/except 包裹 step 和 on_evolve |
+| UX | 无 Pano: 前缀 | on_agent_text 路由：工具调用 dim + 回复 green |
+| UX | evolve 误触发 | _parse_evolve_trigger 精确匹配 + hint 提取 |
+| UX | duckduckgo RuntimeWarning 泄露 | warnings.catch_warnings 抑制 |
+| 进化质量 | agent 路径迷失 (genome/x.py) | prompt 明确 "路径相对于 genome/" + 示例 |
+| 进化质量 | agent 手动跑 pytest | prompt 明确 "不要手动跑，系统自动运行" |
+| 进化质量 | agent 过度 bash 浪费 token | prompt 警告 "bash 引号必须闭合" |
+| 架构 | Reviewer rework 循环过重 | 移除 rework，简化为 pass/tweak/reject |
 
 ---
 

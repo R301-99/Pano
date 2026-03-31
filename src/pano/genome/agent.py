@@ -127,18 +127,7 @@ async def run(
     on_text: Any = None,
     system_prompt: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a single task: create Session -> loop step() -> return result.
-
-    Args:
-        task: The task description (user message).
-        config: Merged config dict (settings + genome config).
-        workspace: Absolute path to the working directory.
-        on_text: Optional callback(text: str) for streaming.
-        system_prompt: Override the default work-mode system prompt.
-
-    Returns:
-        Dict with output, turns, token counts, and status.
-    """
+    """Execute a single task: create Session -> loop step() -> return result."""
     session = Session(config=config, workspace=workspace, on_text=on_text)
 
     sp = system_prompt or load_system_prompt()
@@ -171,15 +160,7 @@ async def chat(
 ) -> list[dict]:
     """Multi-turn dialogue: Session persists across user exchanges.
 
-    Args:
-        config: Merged config dict.
-        workspace: Absolute path to working directory.
-        on_text: Callback for agent text output.
-        get_input: Callback() -> str|None to get user input. None = quit.
-        on_evolve: Optional async callback to trigger evolution.
-
-    Returns:
-        Full message history.
+    on_evolve receives the hint string extracted from the trigger message.
     """
     session = Session(config=config, workspace=workspace, on_text=on_text)
 
@@ -200,24 +181,45 @@ async def chat(
         if not user_msg or user_msg.lower() in ("quit", "exit", "bye"):
             break
 
-        if on_evolve and _is_evolve_trigger(user_msg):
-            await on_evolve()
+        is_trigger, hint = _parse_evolve_trigger(user_msg)
+        if on_evolve and is_trigger:
+            try:
+                await on_evolve(hint)
+            except Exception as e:
+                if session.on_text:
+                    session.on_text(f"[进化异常: {e}]")
             continue
 
         session.messages.append({"role": "user", "content": user_msg})
 
         for _ in range(max_turns):
-            result = await step(session)
+            try:
+                result = await step(session)
+            except Exception as e:
+                if session.on_text:
+                    session.on_text(f"[异常: {e}]")
+                break
             if result in (StepResult.RESPONSE, StepResult.ERROR):
                 break
 
     return session.messages
 
 
-def _is_evolve_trigger(text: str) -> bool:
-    """Detect if user wants to trigger evolution."""
-    triggers = ("进化", "evolve", "自我进化", "self-evolve")
-    return any(t in text.lower() for t in triggers)
+def _parse_evolve_trigger(text: str) -> tuple[bool, str]:
+    """Parse evolution trigger. Returns (is_trigger, hint).
+
+    "进化 优化压缩" -> (True, "优化压缩")
+    "evolve" -> (True, "")
+    "我的进化论" -> (False, "")
+    """
+    text = text.strip()
+    for prefix in ("进化 ", "evolve ", "自我进化 ", "self-evolve "):
+        if text.lower().startswith(prefix):
+            return True, text[len(prefix):].strip()
+    for exact in ("进化", "evolve", "自我进化", "self-evolve"):
+        if text.lower() == exact:
+            return True, ""
+    return False, ""
 
 
 def _inject_memory(session: Session) -> None:

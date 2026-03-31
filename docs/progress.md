@@ -191,13 +191,46 @@ genome/agent.py
   chat()      — 对话循环：Session 持久化 + 循环 (输入 → step → 输出)
 
 core/reviewer.py
-  ReviewResult — verdict (pass/rework/reject) + tweaks + guidance
-  review()    — 独立 LLM 调用，精细上下文，JSON 解析
-  apply_tweaks() — 使用 edit_file 工具应用微调
+  ReviewResult — verdict (pass/tweak/reject)
+  plan()      — 进化规划：接收 hint → 设计任务计划 → 交给 coder
+  review()    — 独立 LLM 审阅，精细上下文，JSON 解析
+  apply_tweaks() — 使用 edit_file 工具应用微调（路径自动归一化）
 
-core/evolver.py (v2)
-  Phase 1: agent 修改代码 + pytest fix loop (max 3 attempts)
-  Phase 2: Reviewer (up to 2 rounds: rework → pass/reject)
+core/evolver.py (v2.1)
+  Phase 0: Reviewer 规划（如有 hint）
+  Phase 1: Coder 按计划修改代码 + pytest fix loop (max 3 attempts)
+  Phase 2: Reviewer 审阅（单轮：pass / tweak 一次 / reject）
   Phase 3: Agent self-check
   Phase 4: Commit + log + memory
 ```
+
+---
+
+### Seed 2.1：大规模优化
+
+**Sprint 状态**：✅ 完成
+
+**目标**：基于 Seed 2.0 真机使用发现的 20+ 问题进行系统性修复和优化
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| bash_tool crash fix | ✅ | shlex.split ValueError 捕获，不再因引号不闭合而崩溃 |
+| Reviewer 重设计 | ✅ | 双角色：plan()规划 + review()审阅，移除 rework，仅 pass/tweak/reject |
+| Reviewer tweak 路径修复 | ✅ | _normalize_genome_path 自动剥离 src/pano/genome/ 前缀 |
+| duckduckgo warning 抑制 | ✅ | warnings.catch_warnings 过滤 RuntimeWarning |
+| web_search 简化输出 | ✅ | 移除 emoji 和 markdown 过度装饰，返回简洁列表 |
+| Evolver v2.1 流程 | ✅ | planner → coder → pytest → reviewer review → commit |
+| Chat UX 升级 | ✅ | 美化头部、Pano: 前缀、工具调用 dim 化、错误恢复 |
+| evolve trigger 精确化 | ✅ | _parse_evolve_trigger 替代 _is_evolve_trigger，不再误触发 |
+| evolve hint 传递 | ✅ | "进化 优化压缩" → hint="优化压缩" 传入 evolver |
+| Chat 错误恢复 | ✅ | try/except 包裹 step 和 on_evolve，不再崩溃退出 |
+| Evolution prompt 改进 | ✅ | 明确相对路径规范、禁止手动 pytest、bash 引号警告 |
+| 测试覆盖 | ✅ | 96 tests passed（新增 agent trigger/path normalization/bash edge case） |
+| ruff clean | ✅ | 0 errors |
+
+**验收**：
+- `uv run pytest` → 96 passed ✓
+- `uv run ruff check` → All checks passed ✓
+- `./pano chat` → 美化头部 + 正常退出 ✓
+- `./pano --help` → 4 commands ✓
+- `./pano log` → 正常显示 ✓

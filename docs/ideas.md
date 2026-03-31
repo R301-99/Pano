@@ -5,6 +5,41 @@
 
 ---
 
+## 2026-03-31：Seed 2.1 大规模优化
+
+### 真机使用发现的核心问题
+
+通过实际交互测试（`pano chat` + evolve），暴露出 20+ 个产品级问题：
+
+1. **bash_tool 致命崩溃**：LLM 发送引号不闭合的命令 → `shlex.split` 抛 `ValueError` → 整个 chat session 崩溃
+2. **Reviewer 微调路径错误**：Reviewer 输出 `src/pano/genome/compress.py` 但 workspace 是 `genome/`，edit_file 找不到文件
+3. **进化 agent 路径迷失**：agent 尝试 `genome/compress.py` 而非 `compress.py`，浪费大量 turn
+4. **进化 agent 过度 bash**：修复阶段盲目运行 30+ bash 命令寻找文件，消耗 token
+5. **evolve trigger 误触发**："我的进化论" 中的 "进化" 子串也会触发进化
+6. **Chat 无 Pano: 前缀**：agent 回复和工具调用视觉上无法区分
+7. **Chat 崩溃不恢复**：evolution 失败通过异常传播到 CLI，杀死整个会话
+8. **duckduckgo_search 废弃警告**：RuntimeWarning 直接打印到控制台
+
+### 关键设计决策
+
+**Reviewer 角色重定位**：从 "代码审阅者"（rework 循环过重）变为 "规划师 + 质量门"
+- **前置规划**：接收 hint → 分析代码全景 → 输出结构化任务计划 → 交给 coder
+- **后置审阅**：单轮制，pass / tweak(一次) / reject。不再打回重做
+- **认知**：Reviewer 本质是利用更强模型（plus）的知识来指导 flash 模型的执行，不是流程阻碍
+
+**Evolution prompt 核心改进**：
+- 明确告知 "所有路径都是相对于 genome/ 的"，给出正确/错误示例
+- 明确 "不要手动跑 pytest，系统自动运行"
+- 警告 "bash 命令引号必须闭合"
+
+### 值得追踪的方向
+
+- Reviewer plan 的质量目前未量化评估，需要在后续进化中观察
+- web_search 在国内网络环境下可靠性存疑，可能需要备选搜索引擎
+- Chat session 的 token 消耗目前只在 work 模式显示，chat 模式需要添加
+
+---
+
 ## 2026-03-31：Seed 2.0 全面重构完成
 
 ### 重构成果

@@ -59,6 +59,26 @@ class TestBash:
         assert not r.success
         assert "超时" in r.error
 
+    async def test_malformed_command_no_crash(self, tmp_workspace):
+        """shlex.split used to raise ValueError on unclosed quotes; verify graceful handling."""
+        r = await bash_tool(
+            "echo 'unclosed quote",
+            allowed_commands=["echo"],
+            workspace=str(tmp_workspace),
+            timeout=5,
+        )
+        assert isinstance(r, ToolResult)
+
+    async def test_empty_command(self, tmp_workspace):
+        r = await bash_tool(
+            "",
+            allowed_commands=["echo"],
+            workspace=str(tmp_workspace),
+            timeout=5,
+        )
+        assert not r.success
+        assert "空命令" in r.error
+
 
 class TestReadFile:
     async def test_read_existing(self, tmp_workspace):
