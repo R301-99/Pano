@@ -1,4 +1,4 @@
-"""Tests for web search tool."""
+"""Tests for web search tool (ddgs backend)."""
 
 from __future__ import annotations
 

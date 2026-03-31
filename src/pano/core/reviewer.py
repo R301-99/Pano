@@ -16,6 +16,8 @@ from typing import Any
 
 import litellm
 
+from pano.core.context import build_full_context
+
 
 @dataclass
 class ReviewResult:
@@ -30,7 +32,7 @@ class ReviewResult:
 PLANNER_SYSTEM_PROMPT = """\
 # 你是 Pano 的进化规划师
 
-你是 Pano 自我进化系统中的高级规划模块。你的职责是：
+你是 Pano 自进化系统中的高级规划模块。你的职责是：
 1. 接收进化需求（人类提示或自主发现的改进方向）
 2. 结合项目代码全景和进化历史，设计具体的需求和任务计划
 3. 将清晰的任务指令交给 Coder（执行者）
@@ -41,21 +43,29 @@ PLANNER_SYSTEM_PROMPT = """\
 2. **可验证性**：计划必须包含可执行的验证标准
 3. **路径明确**：告诉 Coder 具体要修改哪些文件、如何修改
 4. **风险评估**：识别可能破坏已有功能的改动，提前警告
+5. **自我反思**：回顾过去的进化历史，避免重复失败模式
+
+## 自我反思指引
+
+在制定计划前，请先回顾进化历史：
+- 过去哪些进化成功了？为什么？
+- 过去哪些进化失败了？失败模式是什么？
+- 本次改进是否与过去的成功/失败模式相关？
+- 如何避免已知的陷阱？
 
 ## 输出格式（纯文本，不要 JSON）
 
-按以下结构输出任务计划：
+### 自我反思
+[基于进化历史的简要反思，2-3 句话]
 
 ### 改进目标
 [一句话描述]
 
 ### 修改方案
 - 文件：[file.py] — [具体修改内容]
-- 文件：[file.py] — [具体修改内容]
 
 ### 验证标准
 - [标准 1]
-- [标准 2]
 
 ### 注意事项
 - [可能的风险或约束]
@@ -77,18 +87,19 @@ REVIEWER_SYSTEM_PROMPT = """\
 
 ## 决策选项（JSON 格式回复）
 
-### 1. 通过（可选微调）
+### 1. 通过
 ```json
-{"verdict": "pass", "reason": "简要评价", "tweaks": []}
+{"verdict": "pass", "reason": "简要评价"}
 ```
-tweaks 为空表示不需要微调。如需微调：
+
+### 2. 微调后通过（仅一次机会）
 ```json
 {"verdict": "tweak", "reason": "需要微调的原因", "tweaks": [\
 {"file": "compress.py", "search": "原始代码片段", "replace": "替换代码"}]}
 ```
 微调仅限小幅修改（命名优化、注释补充、格式调整），不可重写逻辑。
 
-### 2. 否决
+### 3. 否决
 ```json
 {"verdict": "reject", "reason": "否决的具体原因"}
 ```
@@ -99,11 +110,17 @@ tweaks 中的 file 字段使用相对于 genome/ 的路径，例如：
 - `compress.py`（不是 `src/pano/genome/compress.py`）
 - `tool_impl/web_search.py`（不是完整路径）
 
+## 自我反思
+
+审阅时请思考：
+- 这个改动是否与过去成功的进化方向一致？
+- 是否重复了过去失败的模式？
+- 改动的长期价值如何？
+
 ## 重要提醒
 
 - 你只有一次微调机会。微调后如果仍不满意，结果将直接弃用
 - 你是质量关卡，不是阻碍者。对有价值的改进应该放行
-- 不要因为风格偏好而否决实质性的功能改进
 - 只输出 JSON，不要输出其他内容
 """
 
@@ -112,8 +129,6 @@ async def plan(
     *,
     hint: str,
     config: dict[str, Any],
-    genome_summary: str = "",
-    evolution_history: str = "",
 ) -> str:
     """Pre-evolution: design a task plan from hint + context.
 
@@ -124,17 +139,11 @@ async def plan(
         return ""
 
     resolved = _resolve_reviewer_model(config)
-
-    sections: list[str] = []
-    if genome_summary:
-        sections.append(f"## 代码全景\n\n{genome_summary[:3000]}")
-    if evolution_history:
-        sections.append(f"## 进化历史\n\n{evolution_history}")
-    sections.append(f"## 进化需求\n\n{hint}")
+    context = build_full_context(config)
 
     messages = [
-        {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
-        {"role": "user", "content": "\n\n".join(sections)},
+        {"role": "system", "content": PLANNER_SYSTEM_PROMPT + "\n\n" + context},
+        {"role": "user", "content": f"进化需求：{hint}"},
     ]
 
     try:
@@ -155,8 +164,6 @@ async def review(
     diff: str,
     reasoning: str,
     config: dict[str, Any],
-    genome_summary: str = "",
-    evolution_history: str = "",
 ) -> ReviewResult:
     """Post-evolution: evaluate an evolution diff.
 
@@ -164,16 +171,15 @@ async def review(
     On failure (network, parsing), defaults to pass.
     """
     resolved = _resolve_reviewer_model(config)
+    context = build_full_context(config)
 
     prompt = _build_review_prompt(
         diff=diff,
         reasoning=reasoning,
-        genome_summary=genome_summary,
-        evolution_history=evolution_history,
     )
 
     messages = [
-        {"role": "system", "content": REVIEWER_SYSTEM_PROMPT},
+        {"role": "system", "content": REVIEWER_SYSTEM_PROMPT + "\n\n" + context},
         {"role": "user", "content": prompt},
     ]
 
@@ -231,12 +237,10 @@ def _normalize_genome_path(path: str) -> str:
     "compress.py" -> "compress.py" (unchanged)
     """
     p = Path(path)
-
     parts = p.parts
     for i, part in enumerate(parts):
         if part == "genome" and i < len(parts) - 1:
             return str(Path(*parts[i + 1:]))
-
     return path
 
 
@@ -250,34 +254,17 @@ def _resolve_reviewer_model(config: dict[str, Any]) -> dict[str, str]:
     return settings.resolve_model(model_preset)
 
 
-def _build_review_prompt(
-    *,
-    diff: str,
-    reasoning: str,
-    genome_summary: str,
-    evolution_history: str,
-) -> str:
-    """Construct the reviewer's evaluation prompt with full context."""
+def _build_review_prompt(*, diff: str, reasoning: str) -> str:
+    """Construct the reviewer's evaluation prompt."""
     sections: list[str] = []
-
-    if genome_summary:
-        trimmed = genome_summary[:3000]
-        sections.append(f"## 代码全景\n\n{trimmed}")
-
-    if evolution_history:
-        sections.append(f"## 进化历史\n\n{evolution_history}")
-
     sections.append(f"## 本次修改 (diff)\n\n```diff\n{diff}\n```")
-
     if reasoning:
         sections.append(f"## Coder 的说明\n\n{reasoning[:2000]}")
-
     sections.append(
         "## 请审阅\n\n"
-        "以 JSON 格式回复：pass（通过）/ tweak（微调）/ reject（否决）。"
-        "tweaks 中 file 字段使用相对于 genome/ 的路径（如 compress.py）。"
+        "以 JSON 格式回复：pass / tweak / reject。"
+        "tweaks 中 file 字段使用相对于 genome/ 的路径。"
     )
-
     return "\n\n".join(sections)
 
 

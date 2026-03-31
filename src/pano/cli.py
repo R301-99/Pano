@@ -7,6 +7,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
 
 from pano import __version__
 
@@ -132,42 +133,29 @@ def chat(
         ),
     ] = "",
 ) -> None:
-    """Start interactive multi-turn dialogue."""
-    console.print(
-        "[bold cyan]╭──────────────────────────╮[/bold cyan]"
-    )
-    console.print(
-        "[bold cyan]│[/bold cyan]   [bold]Pano 对话模式[/bold]"
-        "         [bold cyan]│[/bold cyan]"
-    )
-    console.print(
-        "[bold cyan]╰──────────────────────────╯[/bold cyan]"
-    )
-    console.print(
-        "[dim]quit 退出 | evolve [提示] 触发进化[/dim]\n"
-    )
+    """Start interactive multi-turn dialogue with Sage + Coder."""
+    console.print(Panel(
+        "[bold]Pano Chat[/bold]\n"
+        "[dim]Sage 负责对话 | Coder 负责编程 | evolve [提示] 触发进化[/dim]\n"
+        "[dim]quit 退出[/dim]",
+        border_style="cyan",
+    ))
 
     config = _build_config(model)
 
     def on_tool(text: str) -> None:
         console.print(f"[dim]{text}[/dim]")
 
-    def on_response(text: str) -> None:
-        console.print(f"\n[bold green]Pano:[/bold green] {text}")
-
-    def on_agent_text(text: str) -> None:
-        """Route: tool calls are dim, final responses are green-prefixed."""
-        if text.startswith("  →"):
-            on_tool(text)
-        else:
-            on_response(text)
-
     async def _run() -> None:
+        from pano.core.sage import sage_respond
+        from pano.genome.agent import _parse_evolve_trigger
+
+        sage_history: list[dict] = []
+
         async def on_evolve(hint: str = "") -> None:
-            console.print()
             hint_display = f" ({hint})" if hint else ""
             console.print(
-                f"[yellow]触发进化{hint_display}...[/yellow]\n"
+                f"\n[yellow]触发进化{hint_display}...[/yellow]\n"
             )
             from pano.core.evolver import evolve as do_evolve
 
@@ -177,13 +165,9 @@ def chat(
             gen = result.get("generation", "?")
             if result.get("success"):
                 rv = result.get("reviewer", {})
-                rv_info = ""
-                if rv:
-                    rv_info = (
-                        f"  reviewer: {rv.get('verdict', '?')}"
-                    )
+                rv_info = f" | reviewer: {rv.get('verdict', '?')}" if rv else ""
                 console.print(
-                    f"[green]Gen{gen} 进化成功！{rv_info}[/green]"
+                    f"[green]Gen{gen} 进化成功{rv_info}[/green]"
                 )
                 console.print(
                     "[dim]建议重启 chat 以加载新代码。[/dim]\n"
@@ -195,14 +179,73 @@ def chat(
                     f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n"
                 )
 
-        from pano.core.runner import chat_agent
+        while True:
+            try:
+                user_msg = input("你：").strip()
+            except (EOFError, KeyboardInterrupt):
+                break
 
-        await chat_agent(
-            workspace=workspace,
-            on_text=on_agent_text,
-            on_evolve=on_evolve,
-            model_preset=model,
-        )
+            if not user_msg or user_msg.lower() in ("quit", "exit", "bye"):
+                break
+
+            is_trigger, hint = _parse_evolve_trigger(user_msg)
+            if is_trigger:
+                try:
+                    await on_evolve(hint)
+                except Exception as e:
+                    console.print(f"[red]进化异常: {e}[/red]")
+                continue
+
+            is_coding = _is_coding_request(user_msg)
+
+            if is_coding:
+                console.print("[dim]Coder 接手...[/dim]")
+                from pano.core.runner import run_agent
+
+                result = await run_agent(
+                    user_msg,
+                    workspace=workspace,
+                    on_text=on_tool,
+                    model_preset=model,
+                )
+                output = result.get("output", "")
+                if output:
+                    console.print(f"\n[bold green]Coder:[/bold green] {output}")
+                console.print(
+                    f"[dim]Turns: {result.get('turns', 0)} | "
+                    f"Tokens: {result.get('input_tokens', 0)}+"
+                    f"{result.get('output_tokens', 0)}[/dim]"
+                )
+                sage_history.append({"role": "user", "content": user_msg})
+                sage_history.append({
+                    "role": "assistant",
+                    "content": f"[Coder 完成] {output[:200]}",
+                })
+            else:
+                try:
+                    response = await sage_respond(
+                        user_msg,
+                        config=config,
+                        chat_history=sage_history,
+                    )
+                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {response}")
+                    sage_history.append({"role": "user", "content": user_msg})
+                    sage_history.append({"role": "assistant", "content": response})
+                except Exception as e:
+                    console.print(f"[red]Sage 异常: {e}[/red]")
+
+        try:
+            from pano.genome.memory import save
+
+            if sage_history:
+                user_msgs = [
+                    m["content"][:50]
+                    for m in sage_history
+                    if m.get("role") == "user"
+                ][-3:]
+                save("chat", f"对话: {'; '.join(user_msgs)}")
+        except Exception:
+            pass
 
     try:
         asyncio.run(_run())
@@ -212,6 +255,17 @@ def chat(
         console.print(f"\n[red]异常退出: {e}[/red]")
 
     console.print("\n[dim]对话结束。[/dim]")
+
+
+def _is_coding_request(text: str) -> bool:
+    """Heuristic: detect if user wants a coding task (→ Coder) vs conversation (→ Sage)."""
+    coding_signals = (
+        "写", "创建", "修改", "修复", "实现", "编写", "开发",
+        "write", "create", "fix", "implement", "build", "code",
+        "帮我", "生成", "添加", "删除", "重构",
+        "文件", "函数", "代码", "测试", "脚本",
+    )
+    return any(s in text.lower() for s in coding_signals)
 
 
 # ---- evolve ----
@@ -252,8 +306,7 @@ def evolve(
     console.print()
     gen = result.get("generation", "?")
     if result.get("success"):
-        msg = f"[green]Gen{gen} 进化成功[/green]"
-        console.print(msg)
+        console.print(f"[green]Gen{gen} 进化成功[/green]")
 
         diff = result.get("diff_summary", "")
         if diff:
@@ -309,7 +362,7 @@ def log(
         entry = json.loads(line)
         gen = entry.get("generation", "?")
         ts = entry.get("timestamp", "?")[:19]
-        passed = "[green]OK[/green]" if not entry.get("reverted") else "[red]FAIL[/red]"
+        ok = "[green]OK[/green]" if not entry.get("reverted") else "[red]FAIL[/red]"
         hint_short = (entry.get("hint", "") or "")[:40]
         extra = f'  "{hint_short}"' if hint_short else ""
 
@@ -319,6 +372,5 @@ def log(
             rev_info = f"  rev={reviewer.get('verdict', '?')}"
 
         console.print(
-            f"  Gen{gen}  {ts}  {passed}"
-            f"{rev_info}{extra}"
+            f"  Gen{gen}  {ts}  {ok}{rev_info}{extra}"
         )

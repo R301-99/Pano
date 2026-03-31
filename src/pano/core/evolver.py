@@ -1,13 +1,13 @@
-"""Evolver — the evolution loop engine (v2.1 with reviewer planner + reviewer gate).
+"""Evolver — the evolution loop engine (v2.2 with reflection + Sage/Reviewer/Coder).
 
 Flow:
-1. Read context (genome source + evo log + work log + memory)
+1. Build shared context (project meta + genome summary + evo history + memory)
 2. Git snapshot
-3. Reviewer plans task (if hint given + reviewer enabled)
+3. Reviewer plans task (if hint given + reviewer enabled), with self-reflection
 4. Coder executes plan (max N pytest fix attempts)
 5. Reviewer reviews diff → pass / tweak(once) / reject
 6. Agent self-check (iron law 3)
-7. Commit + log + save memory
+7. Commit + log + save memory (including reflection)
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from pano.core.constitution import check_quick, check_self
+from pano.core.context import build_evolution_history
 from pano.core.git_ops import (
     changed_files_from,
     commit,
@@ -44,10 +45,6 @@ async def evolve(
     generation = _next_generation()
     max_fix_attempts = config.get("evolution", {}).get("max_attempts", 3)
 
-    genome_source = _read_genome_source()
-    recent_evo_log = _read_recent_evolution_log(config)
-    recent_work_log = _read_recent_work_log(config)
-
     snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
 
     # --- Phase 0: Reviewer plans (if enabled + hint given) ---
@@ -60,17 +57,16 @@ async def evolve(
 
         from pano.core.reviewer import plan as reviewer_plan
 
-        task_plan = await reviewer_plan(
-            hint=hint,
-            config=config,
-            genome_summary=genome_source[:3000],
-            evolution_history=recent_evo_log,
-        )
+        task_plan = await reviewer_plan(hint=hint, config=config)
         if on_text and task_plan:
             preview = task_plan[:120].replace("\n", " ")
             on_text(f" [planner] {preview}...")
 
     # --- Phase 1: Coder modifies code + pytest fix loop ---
+    genome_source = _read_genome_source()
+    recent_evo_log = build_evolution_history()
+    recent_work_log = _read_recent_work_log(config)
+
     system_prompt, task = _build_evolution_messages(
         genome_source=genome_source,
         recent_evo_log=recent_evo_log,
@@ -130,7 +126,7 @@ async def evolve(
             generation, max_fix_attempts, all_violations, hint
         )
         _append_log(record)
-        _save_memory_on_evolve(generation, success=False)
+        _save_memory_on_evolve(generation, success=False, hint=hint)
         return {"success": False, "generation": generation, **record}
 
     # --- Phase 2: Reviewer reviews ---
@@ -155,7 +151,7 @@ async def evolve(
                 "hint": hint,
             }
             _append_log(record)
-            _save_memory_on_evolve(generation, success=False)
+            _save_memory_on_evolve(generation, success=False, hint=hint)
             return {"success": False, "generation": generation, **record}
 
     # --- Phase 3: Self-check ---
@@ -171,7 +167,7 @@ async def evolve(
             "hint": hint,
         }
         _append_log(record)
-        _save_memory_on_evolve(generation, success=False)
+        _save_memory_on_evolve(generation, success=False, hint=hint)
         return {"success": False, "generation": generation, **record}
 
     # --- Phase 4: Commit ---
@@ -196,7 +192,10 @@ async def evolve(
         else None,
     }
     _append_log(record)
-    _save_memory_on_evolve(generation, success=True, diff=diff)
+    _save_memory_on_evolve(
+        generation, success=True, diff=diff, hint=hint,
+        reviewer_reason=review_info.get("reason", ""),
+    )
     return {"success": True, "generation": generation, **record}
 
 
@@ -214,8 +213,6 @@ async def _run_reviewer(
     from pano.core.reviewer import apply_tweaks, review
 
     diff_text = diff_from(snapshot_ref)
-    genome_summary = _read_genome_source()
-    evo_history = _read_recent_evolution_log(config)
 
     if on_text:
         on_text(" [reviewer] 审阅中...")
@@ -224,8 +221,6 @@ async def _run_reviewer(
         diff=diff_text,
         reasoning=agent_reasoning,
         config=config,
-        genome_summary=genome_summary,
-        evolution_history=evo_history,
     )
 
     verdict = review_result.verdict
@@ -356,18 +351,6 @@ def _read_genome_source() -> str:
     return "\n\n".join(parts)
 
 
-def _read_recent_evolution_log(config: dict) -> str:
-    """Read the last N entries from evolution.jsonl."""
-    n = config.get("evolution", {}).get("recent_log_count", 5)
-    if not EVOLUTION_LOG.exists():
-        return "（尚无进化历史）"
-    lines = EVOLUTION_LOG.read_text().strip().splitlines()
-    recent = lines[-n:]
-    if not recent:
-        return "（尚无进化历史）"
-    return "\n".join(recent)
-
-
 def _read_recent_work_log(config: dict) -> str:
     """Read the last N work run log files."""
     n = config.get("evolution", {}).get("recent_work_log_count", 3)
@@ -416,15 +399,30 @@ def _make_fail_record(
 
 
 def _save_memory_on_evolve(
-    generation: int, *, success: bool, diff: str = ""
+    generation: int,
+    *,
+    success: bool,
+    diff: str = "",
+    hint: str = "",
+    reviewer_reason: str = "",
 ) -> None:
-    """Save evolution result to cross-dialogue memory."""
+    """Save evolution result to cross-dialogue memory with reflection."""
     try:
         from pano.genome.memory import save
 
         if success:
-            save("evolve", f"Gen{generation} 进化成功: {diff[:200]}")
+            parts = [f"Gen{generation} 进化成功"]
+            if hint:
+                parts.append(f"目标: {hint[:80]}")
+            if reviewer_reason:
+                parts.append(f"审阅: {reviewer_reason[:80]}")
+            if diff:
+                parts.append(f"变更: {diff[:100]}")
+            save("evolve", " | ".join(parts))
         else:
-            save("evolve", f"Gen{generation} 进化失败并回滚")
+            parts = [f"Gen{generation} 进化失败并回滚"]
+            if hint:
+                parts.append(f"目标: {hint[:80]}")
+            save("evolve", " | ".join(parts))
     except Exception:
         pass

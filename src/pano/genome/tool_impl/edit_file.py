@@ -108,7 +108,10 @@ def _format_similarity_feedback(candidates: list[tuple[int, float, str]], search
         # Split snippet back to lines for proper display
         snippet_lines = snippet_text.splitlines()
         if start_line <= 1:
-            lines.extend(f"    {i + 1}: {snippet_lines[i].rstrip()}" for i in range(len(snippet_lines)))
+            lines.extend(
+                f"    {i + 1}: {snippet_lines[i].rstrip()}"
+                for i in range(len(snippet_lines))
+            )
         else:
             for i in range(len(snippet_lines)):
                 actual_line = start_line - 1 + i
@@ -179,16 +182,23 @@ async def edit_file_tool(
                 for i, line_num in enumerate(line_positions[:5], 1):  # Show up to 5 candidates
                     snippet_start = max(0, line_num - 3)
                     snippet_end = min(len(content_lines), line_num + len(search_lines))
-                    lines_block = [f"第 {j+1} 行: {content_lines[j].rstrip()}" for j in range(snippet_start, snippet_end)]
-                    context += f"\n{i}. 第 {line_num} 行附近 (缩进容差匹配):\n"
-                    context += "\n".join(f"   {line}" for line in lines_block)
-                
+                    lines_block = [
+                        f"第 {j+1} 行: {content_lines[j].rstrip()}"
+                        for j in range(snippet_start, snippet_end)
+                    ]
+                    context += f"\n{i}. 第 {line_num} 行附近:\n"
+                    context += "\n".join(f"   {ln}" for ln in lines_block)
+
                 if len(line_positions) > 5:
-                    context += f"\n... (还有 {len(line_positions) - 5} 个匹配未显示)"
-                
+                    extra = len(line_positions) - 5
+                    context += f"\n... (还有 {extra} 个匹配未显示)"
+
                 return ToolResult(
                     success=False,
-                    error=f"缩进容差匹配到 {len(line_positions)} 处，请提供更多上下文以唯一定位。{context}",
+                    error=(
+                        f"缩进容差匹配到 {len(line_positions)} 处，"
+                        f"请提供更多上下文以唯一定位。{context}"
+                    ),
                 )
             start_line = line_positions[0]
             before = content_lines[:start_line]
@@ -230,9 +240,12 @@ async def edit_file_tool(
         for i, line_num in enumerate(positions[:5], 1):  # Show up to 5 candidates
             snippet_start = max(0, line_num - 3)
             snippet_end = min(len(content_lines), line_num + len(search.splitlines()))
-            lines_block = [f"第 {j+1} 行: {content_lines[j].rstrip()}" for j in range(snippet_start, snippet_end)]
+            lines_block = [
+                f"第 {j+1} 行: {content_lines[j].rstrip()}"
+                for j in range(snippet_start, snippet_end)
+            ]
             context += f"\n{i}. 第 {line_num} 行附近:\n"
-            context += "\n".join(f"   {line}" for line in lines_block)
+            context += "\n".join(f"   {ln}" for ln in lines_block)
         
         if len(positions) > 5:
             context += f"\n... (还有 {len(positions) - 5} 个匹配未显示)"

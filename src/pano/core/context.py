@@ -1,0 +1,103 @@
+"""Shared read-only context builder for high-level agents (Sage, Reviewer).
+
+All three senior agents (Sage, Reviewer-Planner, Reviewer-Gate) share the same
+project awareness but have different roles. This module builds the shared
+read-only context they all consume.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+GENOME_DIR = PROJECT_ROOT / "src" / "pano" / "genome"
+EVOLUTION_LOG = PROJECT_ROOT / "logs" / "evolution.jsonl"
+MEMORY_LOG = PROJECT_ROOT / "logs" / "memory.jsonl"
+
+
+def build_project_meta() -> str:
+    """Build a concise project meta-cognition summary."""
+    return (
+        "Pano 是一个自进化 coding agent 系统。核心理念：agent 修改自己的代码并通过测试验证。\n"
+        "架构：genome/（可进化代码）+ core/（保护区）+ cli.py（入口）\n"
+        "三角色：Sage（对话智者）、Reviewer（规划+审阅）、Coder（执行者）\n"
+        "进化流程：Reviewer 规划 → Coder 编码 → pytest → Reviewer 审阅 → commit/revert\n"
+        "宪法铁律：可回滚、测试全绿、能自检、保护区不可触碰"
+    )
+
+
+def build_genome_summary(max_chars: int = 3000) -> str:
+    """Build a concise summary of genome/ file structure and key signatures."""
+    parts: list[str] = []
+    total = 0
+    for path in sorted(GENOME_DIR.rglob("*.py")):
+        rel = path.relative_to(GENOME_DIR)
+        content = path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        sigs = [
+            ln.strip()
+            for ln in lines
+            if ln.strip().startswith(("def ", "class ", "async def "))
+        ]
+        entry = f"- {rel}: {', '.join(sigs[:5])}"
+        if total + len(entry) > max_chars:
+            break
+        parts.append(entry)
+        total += len(entry)
+    return "\n".join(parts) if parts else "(genome/ 为空)"
+
+
+def build_evolution_history(n: int = 5) -> str:
+    """Read last N evolution log entries as compact text."""
+    if not EVOLUTION_LOG.exists():
+        return "（尚无进化历史）"
+    lines = EVOLUTION_LOG.read_text().strip().splitlines()
+    if not lines:
+        return "（尚无进化历史）"
+    entries: list[str] = []
+    for line in lines[-n:]:
+        try:
+            e = json.loads(line)
+            gen = e.get("generation", "?")
+            ok = "成功" if not e.get("reverted") else "失败"
+            hint = (e.get("hint", "") or "")[:40]
+            rv = e.get("reviewer", {})
+            rv_str = f" rev={rv.get('verdict', '?')}" if rv else ""
+            entries.append(f"Gen{gen} {ok}{rv_str} {hint}")
+        except json.JSONDecodeError:
+            continue
+    return "\n".join(entries) if entries else "（尚无进化历史）"
+
+
+def build_memory_context(n: int = 10) -> str:
+    """Load recent cross-dialogue memory entries."""
+    if not MEMORY_LOG.exists():
+        return ""
+    lines = MEMORY_LOG.read_text(encoding="utf-8").strip().splitlines()
+    if not lines:
+        return ""
+    entries: list[str] = []
+    for line in lines[-n:]:
+        try:
+            m = json.loads(line)
+            entries.append(f"[{m.get('source', '?')}] {m.get('content', '')}")
+        except json.JSONDecodeError:
+            continue
+    return "\n".join(entries) if entries else ""
+
+
+def build_full_context(config: dict[str, Any] | None = None) -> str:
+    """Build the complete shared context for senior agents."""
+    sections: list[str] = []
+
+    sections.append("## 项目元认知\n" + build_project_meta())
+    sections.append("## 代码结构\n" + build_genome_summary())
+    sections.append("## 进化历史\n" + build_evolution_history())
+
+    mem = build_memory_context()
+    if mem:
+        sections.append("## 跨对话记忆\n" + mem)
+
+    return "\n\n".join(sections)
