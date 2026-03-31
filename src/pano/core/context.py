@@ -21,12 +21,13 @@ def build_project_meta() -> str:
     """Build a concise project meta-cognition summary."""
     return (
         "Pano 是一个自进化 coding agent 系统。核心理念：agent 修改自己的代码并通过测试验证。\n"
-        "架构：genome/（可进化代码）+ core/（保护区）+ cli.py（入口）\n"
+        "架构：src/pano/ 全部开放修改（仅 tests/ 和 pyproject.toml 保护）\n"
+        "  - cli.py（CLI入口）、core/（高级agent）、genome/（核心能力）\n"
         "四角色分层：\n"
         "  高级(只读): Chat Agent(入口调度) → Planner(技术方案) → Reviewer(独立审阅)\n"
-        "  中级(执行): Coder(只被Planner调起, 干净上下文)\n"
+        "  中级(执行): Coder(只被Planner调起, workspace=src/pano/)\n"
         "进化流程：Planner 规划 → Coder 编码 → pytest → Reviewer 独立审阅 → commit/revert\n"
-        "宪法铁律：可回滚、测试全绿、能自检、保护区不可触碰"
+        "宪法铁律：可回滚、测试全绿、能自检"
     )
 
 

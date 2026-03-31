@@ -32,11 +32,13 @@ def test_next_generation_with_entries(tmp_path):
 
 
 def test_read_genome_source():
+    """v2.96: reads full src/pano/ not just genome/."""
     source = _read_genome_source()
     assert "agent.py" in source
     assert "tools.py" in source
     assert "memory.py" in source
     assert "config.toml" in source
+    assert "cli.py" in source
 
 
 def test_build_repair_prompt():

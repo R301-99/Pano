@@ -102,24 +102,22 @@ def test_parse_review_tweaks_as_string_ignored():
 
 
 def test_normalize_genome_path_already_relative():
-    assert _normalize_genome_path("compress.py") == "compress.py"
+    assert _normalize_genome_path("genome/compress.py") == "genome/compress.py"
 
 
 def test_normalize_genome_path_strip_src_prefix():
-    assert _normalize_genome_path("src/pano/genome/compress.py") == "compress.py"
+    """v2.96: normalize to relative to src/pano/."""
+    assert _normalize_genome_path("src/pano/genome/compress.py") == "genome/compress.py"
 
 
-def test_normalize_genome_path_nested():
-    assert (
-        _normalize_genome_path("src/pano/genome/tool_impl/bash.py")
-        == "tool_impl/bash.py"
-    )
+def test_normalize_genome_path_cli():
+    assert _normalize_genome_path("src/pano/cli.py") == "cli.py"
 
 
 def test_normalize_genome_path_absolute():
     p = "/Users/dev/Workspace/Pano/src/pano/genome/compress.py"
-    assert _normalize_genome_path(p) == "compress.py"
+    assert _normalize_genome_path(p) == "genome/compress.py"
 
 
-def test_normalize_genome_path_tool_impl_relative():
-    assert _normalize_genome_path("tool_impl/web_search.py") == "tool_impl/web_search.py"
+def test_normalize_genome_path_core():
+    assert _normalize_genome_path("src/pano/core/context.py") == "core/context.py"

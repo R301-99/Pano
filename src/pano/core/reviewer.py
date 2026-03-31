@@ -71,7 +71,10 @@ REVIEWER_SYSTEM = """\
 
 ## 路径说明
 
-tweaks 中 file 使用相对于 genome/ 的路径。
+tweaks 中 file 使用相对于 src/pano/ 的路径，例如：
+- `genome/compress.py`
+- `cli.py`
+- `core/context.py`
 
 ## 自我反思
 
@@ -83,6 +86,7 @@ tweaks 中 file 使用相对于 genome/ 的路径。
 
 - 只有一次微调机会
 - 你是质量关卡，不是阻碍者
+- **如果 diff 中没有 .py 文件的实质性代码修改（只有日志/memory变更），必须 reject**
 - 只输出 JSON
 """
 
@@ -177,11 +181,11 @@ def _check_python_syntax(filepath: Path) -> str | None:
 
 
 def _normalize_genome_path(path: str) -> str:
-    """Strip prefixes so path is relative to genome/."""
+    """Strip prefixes so path is relative to src/pano/."""
     p = Path(path)
     parts = p.parts
     for i, part in enumerate(parts):
-        if part == "genome" and i < len(parts) - 1:
+        if part == "pano" and i < len(parts) - 1:
             return str(Path(*parts[i + 1:]))
     return path
 

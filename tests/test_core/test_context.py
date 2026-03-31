@@ -18,6 +18,7 @@ def test_project_meta_contains_key_concepts():
     assert "Planner" in meta
     assert "Reviewer" in meta
     assert "Coder" in meta
+    assert "src/pano/" in meta
 
 
 def test_genome_summary_lists_files():

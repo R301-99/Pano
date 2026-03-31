@@ -1,11 +1,9 @@
-"""Evolver — the evolution pipeline engine (v2.95 four-role architecture).
+"""Evolver — the evolution pipeline engine (v2.96 open-access architecture).
 
 Pipeline: Planner → Coder → pytest → Reviewer → commit/revert
 
-Roles:
-  Planner  — designs technical plan with self-reflection (high-level)
-  Coder    — executes plan, modifies genome/ code (mid-level, clean context)
-  Reviewer — independently reviews diff (high-level, no planning involvement)
+v2.96: Coder workspace expanded to src/pano/ (full source access).
+Protection reduced to tests/ + pyproject.toml only.
 """
 
 from __future__ import annotations
@@ -30,6 +28,7 @@ from pano.genome.prompts import load_evolution_prompt
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 EVOLUTION_LOG = PROJECT_ROOT / "logs" / "evolution.jsonl"
 GENOME_DIR = PROJECT_ROOT / "src" / "pano" / "genome"
+SRC_DIR = PROJECT_ROOT / "src" / "pano"
 WORK_LOGS_DIR = PROJECT_ROOT / "logs" / "runs"
 
 
@@ -99,7 +98,7 @@ async def evolve(
             result = await invoke_coder(
                 plan=repair_task,
                 config=evo_config,
-                workspace=str(GENOME_DIR),
+                workspace=str(SRC_DIR),
                 on_text=on_text,
                 system_prompt=system_prompt,
             )
@@ -107,7 +106,7 @@ async def evolve(
             result = await invoke_coder(
                 plan=task,
                 config=evo_config,
-                workspace=str(GENOME_DIR),
+                workspace=str(SRC_DIR),
                 on_text=on_text,
                 system_prompt=system_prompt,
             )
@@ -217,6 +216,19 @@ async def _run_reviewer(
 
     diff_text = diff_from(snapshot_ref)
 
+    src_files_changed = [
+        f for f in changed_files_from(snapshot_ref)
+        if f.endswith(".py")
+    ]
+    if not src_files_changed:
+        if on_text:
+            on_text("  [reviewer] 无实质性代码修改，自动 reject")
+        return {
+            "accepted": False,
+            "verdict": "reject",
+            "reason": "Coder 未产生任何 .py 文件修改",
+        }
+
     if on_text:
         on_text(" [reviewer] 独立审阅中...")
 
@@ -248,7 +260,7 @@ async def _run_reviewer(
     if on_text:
         on_text("  [reviewer] 微调中...")
     ok, errors = await apply_tweaks(
-        review_result.tweaks, str(GENOME_DIR)
+        review_result.tweaks, str(SRC_DIR)
     )
     if errors and on_text:
         for e in errors:
@@ -287,7 +299,7 @@ def _build_evolution_messages(
     system = load_evolution_prompt()
 
     sections: list[str] = []
-    sections.append("## 当前 genome/ 源代码\n\n" + genome_source)
+    sections.append("## 当前 src/pano/ 源代码\n\n" + genome_source)
     sections.append("## 近期进化日志\n\n" + recent_evo_log)
     sections.append("## 近期工作日志\n\n" + recent_work_log)
 
@@ -338,17 +350,29 @@ def _next_generation() -> int:
 
 
 def _read_genome_source() -> str:
-    """Read all Python source files in genome/ into a single string."""
+    """Read all Python source files in src/pano/ into a single string.
+
+    v2.96: expanded from genome/ to full src/pano/ for open-access evolution.
+    Truncates individual files to avoid context overflow.
+    """
+    max_file_lines = 120
     parts: list[str] = []
-    for path in sorted(GENOME_DIR.rglob("*.py")):
-        rel = path.relative_to(GENOME_DIR)
+    for path in sorted(SRC_DIR.rglob("*.py")):
+        if "__pycache__" in str(path):
+            continue
+        rel = path.relative_to(SRC_DIR)
         content = path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        if len(lines) > max_file_lines:
+            truncated = "\n".join(lines[:max_file_lines])
+            truncated += f"\n# ... ({len(lines)} lines total, truncated)"
+            content = truncated
         parts.append(f"### {rel}\n```python\n{content}```")
 
     toml_path = GENOME_DIR / "config.toml"
     if toml_path.exists():
         content = toml_path.read_text(encoding="utf-8")
-        parts.append(f"### config.toml\n```toml\n{content}```")
+        parts.append(f"### genome/config.toml\n```toml\n{content}```")
 
     return "\n\n".join(parts)
 
@@ -401,12 +425,15 @@ def _make_fail_record(
 
 
 def _save_planner_memory(generation: int, plan: str) -> None:
-    """Save Planner's reflection to cross-dialogue memory."""
+    """Save Planner's reflection to cross-dialogue memory.
+
+    Tagged as [planner-plan] to distinguish from actual results.
+    """
     try:
         from pano.genome.memory import save
 
         reflection = plan[:200].replace("\n", " ")
-        save("planner", f"Gen{generation} 规划: {reflection}")
+        save("planner-plan", f"Gen{generation} 规划(待执行): {reflection}")
     except Exception:
         pass
 

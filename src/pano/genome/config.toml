@@ -1,5 +1,5 @@
 [agent]
-max_turns = 15
+max_turns = 50
 context_window = 32000
 keep_last_messages = 10
 

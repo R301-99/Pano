@@ -29,10 +29,21 @@ PLANNER_SYSTEM = """\
 
 ## 规划原则
 
-1. **方向而非实现**：告诉 Coder "在哪个文件做什么"，不写具体代码
-2. **最小上下文**：只告诉 Coder 需要看的文件，不把整个项目塞给它
+1. **精确路径**：告诉 Coder 文件路径（相对于 src/pano/），\
+如 `cli.py`、`genome/compress.py`
+2. **方向而非实现**：告诉 Coder "在哪个文件做什么"，不写具体代码
 3. **风险标注**：标出可能影响其他模块的改动
 4. **一次一事**：每次只解决一个问题
+
+## Coder 的 workspace
+
+Coder 的工作目录是 `src/pano/`，它能看到：
+- `cli.py` — CLI 入口
+- `config.py` — 配置管理
+- `core/` — 高级 agent 模块（全部可修改）
+- `genome/` — 核心能力代码（全部可修改）
+
+路径示例：`read_file(path='cli.py')`、`read_file(path='genome/tool_impl/bash.py')`
 
 ## 进化模式的自我反思
 

@@ -22,14 +22,8 @@ from pano.core.git_ops import changed_files_from
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 
 PROTECTED_PREFIXES = (
-    "src/pano/core/",
-    "src/pano/__init__.py",
-    "src/pano/__main__.py",
-    "src/pano/cli.py",
-    "src/pano/config.py",
-    "tests/test_core/",
+    "tests/",
     "pyproject.toml",
-    "pano",
 )
 
 
