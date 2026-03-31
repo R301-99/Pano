@@ -142,3 +142,62 @@ ls logs/runs/               # 工作日志
 ### 后续方向
 
 见 `ideas.md` — "Phase 0 设计预想"
+
+---
+
+## 实验阶段：Seed 2.0
+
+### Seed 2.0：全面重构
+
+**Sprint 状态**：✅ 完成
+
+**目标**：在 Seed 1.0 经验基础上，重构核心架构，新增 reviewer/memory/web_search/chat，为 Phase 0 积累关键实验数据
+
+**分支**：`seed-2.0`（main 保留 Seed 1.0 参考）
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| 分支重置 | ✅ | seed-2.0 分支，genome/ 回到 M2 baseline，清理进化产物 |
+| step/Session 架构 | ✅ | agent.py 重写：StepResult enum + Session dataclass + step() 原子操作 |
+| run() 重构 | ✅ | Session → loop step() → result，支持 system_prompt 参数 |
+| chat() 多轮对话 | ✅ | Session 跨轮次持久化，检测 evolve trigger 触发进化 |
+| CLI chat 命令 | ✅ | `pano chat` 交互式对话，支持 --model |
+| web_search 工具 | ✅ | duckduckgo-search 集成，tool_impl + schema + dispatch |
+| 跨对话记忆 | ✅ | memory.py (load_recent/save)，logs/memory.jsonl |
+| 记忆集成 | ✅ | Session 自动加载记忆到 system prompt，runner/evolver 自动保存 |
+| Reviewer agent | ✅ | 独立 LLM 上下文，JSON 结构化决策，两轮 review 协议 |
+| Reviewer 微调 | ✅ | pass+tweaks → apply_tweaks 用 edit_file → re-pytest |
+| Evolver v2 | ✅ | 4 阶段：agent fix → reviewer → self-check → commit |
+| 进化 prompt 分离 | ✅ | system_prompt + user_task 分开传入，不再混在 user message |
+| git_ops 扩展 | ✅ | 新增 diff_from(ref) 获取完整 diff（reviewer 使用） |
+| config 扩展 | ✅ | config.toml + load_genome_config 增加 [reviewer] 配置段 |
+| 测试覆盖 | ✅ | 81 tests passed（新增 memory/web_search/reviewer/evolver/cli 测试） |
+| ruff clean | ✅ | 0 errors |
+
+**验收**：
+- `./pano --version` → `pano 0.1.0` ✓
+- `./pano --help` → 4 commands: work, chat, evolve, log ✓
+- `./pano chat --help` → 显示 workspace 和 model 选项 ✓
+- `uv run pytest` → 81 passed ✓
+- `uv run ruff check` → All checks passed ✓
+
+**新架构**：
+```
+genome/agent.py
+  StepResult  — 枚举：TOOL_CALLS / RESPONSE / ERROR
+  Session     — 状态容器：messages, config, token counters
+  step()      — 原子操作：一次 LLM 调用 → 处理 tool_calls 或返回文本
+  run()       — 单任务循环：Session + 循环 step() 直到 RESPONSE
+  chat()      — 对话循环：Session 持久化 + 循环 (输入 → step → 输出)
+
+core/reviewer.py
+  ReviewResult — verdict (pass/rework/reject) + tweaks + guidance
+  review()    — 独立 LLM 调用，精细上下文，JSON 解析
+  apply_tweaks() — 使用 edit_file 工具应用微调
+
+core/evolver.py (v2)
+  Phase 1: agent 修改代码 + pytest fix loop (max 3 attempts)
+  Phase 2: Reviewer (up to 2 rounds: rework → pass/reject)
+  Phase 3: Agent self-check
+  Phase 4: Commit + log + memory
+```

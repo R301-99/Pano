@@ -6,6 +6,7 @@ from pano.genome.tool_impl.bash import bash_tool
 from pano.genome.tool_impl.edit_file import edit_file_tool
 from pano.genome.tool_impl.list_dir import list_dir_tool
 from pano.genome.tool_impl.read_file import read_file_tool
+from pano.genome.tool_impl.web_search import web_search_tool
 from pano.genome.tool_impl.write_file import write_file_tool
 
 TOOL_SCHEMAS: list[dict] = [
@@ -20,7 +21,10 @@ TOOL_SCHEMAS: list[dict] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "要执行的 shell 命令"},
+                    "command": {
+                        "type": "string",
+                        "description": "要执行的 shell 命令",
+                    },
                 },
                 "required": ["command"],
             },
@@ -34,13 +38,19 @@ TOOL_SCHEMAS: list[dict] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "文件路径（相对于 workspace）"},
+                    "path": {
+                        "type": "string",
+                        "description": "文件路径（相对于 workspace）",
+                    },
                     "offset": {
                         "type": "integer",
                         "description": "起始行号（从 1 开始）",
                         "default": 1,
                     },
-                    "limit": {"type": "integer", "description": "读取行数上限"},
+                    "limit": {
+                        "type": "integer",
+                        "description": "读取行数上限",
+                    },
                 },
                 "required": ["path"],
             },
@@ -54,8 +64,14 @@ TOOL_SCHEMAS: list[dict] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "文件路径（相对于 workspace）"},
-                    "content": {"type": "string", "description": "要写入的完整内容"},
+                    "path": {
+                        "type": "string",
+                        "description": "文件路径（相对于 workspace）",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "要写入的完整内容",
+                    },
                 },
                 "required": ["path", "content"],
             },
@@ -72,9 +88,18 @@ TOOL_SCHEMAS: list[dict] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "文件路径（相对于 workspace）"},
-                    "search": {"type": "string", "description": "要查找的内容（精确匹配）"},
-                    "replace": {"type": "string", "description": "替换为的新内容"},
+                    "path": {
+                        "type": "string",
+                        "description": "文件路径（相对于 workspace）",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "要查找的内容（精确匹配）",
+                    },
+                    "replace": {
+                        "type": "string",
+                        "description": "替换为的新内容",
+                    },
                 },
                 "required": ["path", "search", "replace"],
             },
@@ -95,6 +120,31 @@ TOOL_SCHEMAS: list[dict] = [
                     },
                 },
                 "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "搜索互联网。返回标题+摘要+URL列表。"
+                "用于查阅最佳实践、开源实现、API 文档等。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "搜索关键词",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "最大结果数（默认 5）",
+                        "default": 5,
+                    },
+                },
+                "required": ["query"],
             },
         },
     },
@@ -141,6 +191,11 @@ async def dispatch_tool(
         result = await list_dir_tool(
             args.get("path", "."),
             workspace=workspace,
+        )
+    elif name == "web_search":
+        result = await web_search_tool(
+            args.get("query", ""),
+            max_results=args.get("max_results", 5),
         )
     else:
         return f"未知工具: {name}"

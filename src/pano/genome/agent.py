@@ -1,8 +1,11 @@
-"""Agent loop — the core async while loop that drives task execution."""
+"""Agent loop — step/Session layered architecture for task execution and dialogue."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import Enum, auto
 from typing import Any
 
 import litellm
@@ -12,113 +15,229 @@ from pano.genome.prompts import load_system_prompt
 from pano.genome.tools import TOOL_SCHEMAS, dispatch_tool
 
 
+class StepResult(Enum):
+    """Outcome of a single agent step."""
+
+    TOOL_CALLS = auto()
+    RESPONSE = auto()
+    ERROR = auto()
+
+
+@dataclass
+class Session:
+    """Mutable state container for an agent session."""
+
+    config: dict[str, Any]
+    workspace: str
+    messages: list[dict] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    turns: int = 0
+    on_text: Callable[[str], None] | None = None
+    last_response: str = ""
+    last_error: str = ""
+
+    def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
+        """Serialize session state to the standard result dict."""
+        d: dict[str, Any] = {
+            "output": self.last_response or self.last_error,
+            "turns": self.turns,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "abandoned": abandoned,
+        }
+        if abandoned and self.last_error:
+            d["error"] = self.last_error
+        return d
+
+
+async def step(session: Session) -> StepResult:
+    """Atomic operation: one LLM call -> dispatch tool_calls or return text."""
+    config = session.config
+
+    try:
+        response = await litellm.acompletion(
+            model=config["model"],
+            messages=session.messages,
+            tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
+            api_key=config.get("api_key"),
+            api_base=config.get("api_base"),
+        )
+    except Exception as e:
+        session.last_error = f"LLM 调用失败: {e}"
+        return StepResult.ERROR
+
+    choice = response.choices[0]
+    usage = getattr(response, "usage", None)
+    if usage:
+        session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
+        session.output_tokens += getattr(usage, "completion_tokens", 0) or 0
+
+    msg = choice.message
+
+    if hasattr(msg, "tool_calls") and msg.tool_calls:
+        session.messages.append(msg.model_dump(exclude_none=True))
+
+        tools_cfg = config.get("tools", {})
+        allowed_commands = tools_cfg.get("allowed_commands", [])
+        command_timeout = tools_cfg.get("command_timeout", 30)
+
+        for tool_call in msg.tool_calls:
+            fn = tool_call.function
+            try:
+                args = json.loads(fn.arguments) if fn.arguments else {}
+            except json.JSONDecodeError:
+                args = {}
+
+            if session.on_text:
+                session.on_text(f"  → {fn.name}({_brief_args(args)})")
+
+            result = await dispatch_tool(
+                fn.name,
+                args,
+                workspace=session.workspace,
+                allowed_commands=allowed_commands,
+                command_timeout=command_timeout,
+            )
+
+            session.messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": result,
+            })
+
+        session.messages = compress_messages(session.messages, config)
+        session.turns += 1
+        return StepResult.TOOL_CALLS
+
+    content = getattr(msg, "content", "") or ""
+    session.last_response = content
+    session.messages.append({"role": "assistant", "content": content})
+    session.turns += 1
+    if session.on_text:
+        session.on_text(content)
+    return StepResult.RESPONSE
+
+
 async def run(
     task: str,
     *,
     config: dict[str, Any],
     workspace: str,
     on_text: Any = None,
+    system_prompt: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a task using the agent loop.
+    """Execute a single task: create Session -> loop step() -> return result.
 
     Args:
-        task: The task description.
+        task: The task description (user message).
         config: Merged config dict (settings + genome config).
         workspace: Absolute path to the working directory.
-        on_text: Optional callback(text: str) for streaming text to the user.
+        on_text: Optional callback(text: str) for streaming.
+        system_prompt: Override the default work-mode system prompt.
 
     Returns:
-        A dict with output, turns, token counts, and status.
+        Dict with output, turns, token counts, and status.
     """
-    system_prompt = load_system_prompt()
-    messages: list[dict] = [
-        {"role": "system", "content": system_prompt},
+    session = Session(config=config, workspace=workspace, on_text=on_text)
+
+    sp = system_prompt or load_system_prompt()
+    session.messages = [
+        {"role": "system", "content": sp},
         {"role": "user", "content": task},
     ]
+    _inject_memory(session)
 
-    agent_cfg = config.get("agent", {})
-    tools_cfg = config.get("tools", {})
-    max_turns = agent_cfg.get("max_turns", 30)
-    allowed_commands = tools_cfg.get("allowed_commands", [])
-    command_timeout = tools_cfg.get("command_timeout", 30)
+    max_turns = config.get("agent", {}).get("max_turns", 30)
 
-    total_input_tokens = 0
-    total_output_tokens = 0
+    for _ in range(max_turns):
+        result = await step(session)
+        if result == StepResult.RESPONSE:
+            return session.to_result()
+        if result == StepResult.ERROR:
+            return session.to_result(abandoned=True)
 
-    for turn in range(max_turns):
-        try:
-            response = await litellm.acompletion(
-                model=config["model"],
-                messages=messages,
-                tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
-                api_key=config.get("api_key"),
-                api_base=config.get("api_base"),
-            )
-        except Exception as e:
-            return {
-                "output": f"LLM 调用失败: {e}",
-                "turns": turn + 1,
-                "input_tokens": total_input_tokens,
-                "output_tokens": total_output_tokens,
-                "abandoned": True,
-                "error": str(e),
-            }
+    session.last_response = f"达到最大轮次 ({max_turns})"
+    return session.to_result(abandoned=True)
 
-        choice = response.choices[0]
-        usage = getattr(response, "usage", None)
-        if usage:
-            total_input_tokens += getattr(usage, "prompt_tokens", 0) or 0
-            total_output_tokens += getattr(usage, "completion_tokens", 0) or 0
 
-        msg = choice.message
+async def chat(
+    *,
+    config: dict[str, Any],
+    workspace: str,
+    on_text: Any = None,
+    get_input: Any = None,
+    on_evolve: Any = None,
+) -> list[dict]:
+    """Multi-turn dialogue: Session persists across user exchanges.
 
-        if hasattr(msg, "tool_calls") and msg.tool_calls:
-            messages.append(msg.model_dump(exclude_none=True))
+    Args:
+        config: Merged config dict.
+        workspace: Absolute path to working directory.
+        on_text: Callback for agent text output.
+        get_input: Callback() -> str|None to get user input. None = quit.
+        on_evolve: Optional async callback to trigger evolution.
 
-            for tool_call in msg.tool_calls:
-                fn = tool_call.function
-                try:
-                    args = json.loads(fn.arguments) if fn.arguments else {}
-                except json.JSONDecodeError:
-                    args = {}
+    Returns:
+        Full message history.
+    """
+    session = Session(config=config, workspace=workspace, on_text=on_text)
 
-                if on_text:
-                    on_text(f"  → {fn.name}({_brief_args(args)})")
+    session.messages = [{"role": "system", "content": load_system_prompt()}]
+    _inject_memory(session)
 
-                result = await dispatch_tool(
-                    fn.name,
-                    args,
-                    workspace=workspace,
-                    allowed_commands=allowed_commands,
-                    command_timeout=command_timeout,
-                )
+    max_turns = config.get("agent", {}).get("max_turns", 30)
 
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tool_call.id,
-                    "content": result,
-                })
+    while True:
+        if get_input:
+            user_msg = get_input()
         else:
-            content = getattr(msg, "content", "") or ""
-            if on_text:
-                on_text(content)
-            return {
-                "output": content,
-                "turns": turn + 1,
-                "input_tokens": total_input_tokens,
-                "output_tokens": total_output_tokens,
-                "abandoned": False,
-            }
+            try:
+                user_msg = input("你：").strip()
+            except (EOFError, KeyboardInterrupt):
+                user_msg = None
 
-        messages = compress_messages(messages, config)
+        if not user_msg or user_msg.lower() in ("quit", "exit", "bye"):
+            break
 
-    return {
-        "output": f"达到最大轮次 ({max_turns})",
-        "turns": max_turns,
-        "input_tokens": total_input_tokens,
-        "output_tokens": total_output_tokens,
-        "abandoned": True,
-    }
+        if on_evolve and _is_evolve_trigger(user_msg):
+            await on_evolve()
+            continue
+
+        session.messages.append({"role": "user", "content": user_msg})
+
+        for _ in range(max_turns):
+            result = await step(session)
+            if result in (StepResult.RESPONSE, StepResult.ERROR):
+                break
+
+    return session.messages
+
+
+def _is_evolve_trigger(text: str) -> bool:
+    """Detect if user wants to trigger evolution."""
+    triggers = ("进化", "evolve", "自我进化", "self-evolve")
+    return any(t in text.lower() for t in triggers)
+
+
+def _inject_memory(session: Session) -> None:
+    """Inject cross-dialogue memory into the system prompt if available."""
+    try:
+        from pano.genome.memory import load_recent
+
+        snippets = load_recent()
+    except Exception:
+        return
+
+    if not snippets:
+        return
+
+    memory_text = "\n\n## 跨对话记忆\n\n"
+    for m in snippets:
+        memory_text += f"- [{m.get('source', '?')}] {m.get('content', '')}\n"
+
+    if session.messages and session.messages[0]["role"] == "system":
+        session.messages[0]["content"] += memory_text
 
 
 def _brief_args(args: dict) -> str:
@@ -130,132 +249,3 @@ def _brief_args(args: dict) -> str:
             s = s[:57] + "..."
         parts.append(f"{k}={s!r}")
     return ", ".join(parts)
-
-
-async def chat_loop(
-    *,
-    config: dict[str, Any],
-    workspace: str,
-    on_text: Any = None,
-    on_user_input: callable | None = None,
-) -> list[dict]:
-    """Interactive multi-turn conversation loop.
-
-    This enables true dialogue mode where the user can continuously
-    provide new inputs and continue the conversation.
-
-    Args:
-        config: Merged config dict (settings + genome config).
-        workspace: Absolute path to the working directory.
-        on_text: Optional callback(text: str) for streaming text to the user.
-        on_user_input: Optional callback(prompt: str) -> str for custom input handling.
-
-    Returns:
-        List of all message history dicts.
-    """
-    from pano.genome.prompts import load_system_prompt
-
-    system_prompt = load_system_prompt()
-    messages: list[dict] = [
-        {"role": "system", "content": system_prompt},
-    ]
-
-    agent_cfg = config.get("agent", {})
-    tools_cfg = config.get("tools", {})
-    max_turns_per_session = agent_cfg.get("max_turns", 30)
-    allowed_commands = tools_cfg.get("allowed_commands", [])
-    command_timeout = tools_cfg.get("command_timeout", 30)
-
-    session_history: list[dict] = []
-    total_turns = 0
-
-    print("\n🤖 Pano 对话模式启动 (输入 'quit' 退出)\n")
-
-    while True:
-        # Get user input
-        if on_user_input:
-            user_message = on_user_input("你：")
-        else:
-            try:
-                user_message = input("你：").strip()
-            except EOFError:
-                break
-
-        if not user_message or user_message.lower() in ("quit", "exit", "bye"):
-            print("\n👋 对话结束。\n")
-            break
-
-        # Add user message to history
-        messages.append({"role": "user", "content": user_message})
-        session_history.append(messages[-1])
-        total_turns += 1
-
-        # Process within max turns limit
-        for turn in range(max_turns_per_session):
-            try:
-                response = await litellm.acompletion(
-                    model=config["model"],
-                    messages=messages,
-                    tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
-                    api_key=config.get("api_key"),
-                    api_base=config.get("api_base"),
-                )
-            except Exception as e:
-                error_msg = f"LLM 调用失败：{e}"
-                if on_text:
-                    on_text(error_msg)
-                messages.append({"role": "assistant", "content": error_msg})
-                session_history.append(messages[-1])
-                break
-
-            choice = response.choices[0]
-            usage = getattr(response, "usage", None)
-            if usage:
-                print(f"\n💰 Tokens: {getattr(usage, 'prompt_tokens', 0)}→{getattr(usage, 'completion_tokens', 0)}")
-
-            msg = choice.message
-
-            if hasattr(msg, "tool_calls") and msg.tool_calls:
-                messages.append(msg.model_dump(exclude_none=True))
-
-                for tool_call in msg.tool_calls:
-                    fn = tool_call.function
-                    try:
-                        args = json.loads(fn.arguments) if fn.arguments else {}
-                    except json.JSONDecodeError:
-                        args = {}
-
-                    if on_text:
-                        on_text(f"  → {fn.name}({_brief_args(args)})")
-
-                    result = await dispatch_tool(
-                        fn.name,
-                        args,
-                        workspace=workspace,
-                        allowed_commands=allowed_commands,
-                        command_timeout=command_timeout,
-                    )
-
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": result,
-                    })
-            else:
-                content = getattr(msg, "content", "") or ""
-                if on_text:
-                    on_text(content)
-                else:
-                    print(f"\nPano:{'' if '\n' in content else ' '}{'\n' if '\n' in content else ''}{content}")
-
-                messages.append({"role": "assistant", "content": content})
-                session_history.append(messages[-1])
-                break
-
-            messages = compress_messages(messages, config)
-
-        # Check if session reached max turns
-        if len([m for m in messages if m["role"] == "assistant"]) >= max_turns_per_session:
-            print(f"\n⚠️ 已达到本轮最大轮次 ({max_turns_per_session})，请开始新对话或继续...\n")
-
-    return session_history

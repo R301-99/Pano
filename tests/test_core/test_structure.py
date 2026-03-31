@@ -12,6 +12,7 @@ def test_core_modules_exist(project_root: Path):
     assert (core / "evolver.py").exists()
     assert (core / "constitution.py").exists()
     assert (core / "git_ops.py").exists()
+    assert (core / "reviewer.py").exists()
 
 
 def test_genome_modules_exist(project_root: Path):
@@ -21,6 +22,7 @@ def test_genome_modules_exist(project_root: Path):
     assert (genome / "prompts.py").exists()
     assert (genome / "tools.py").exists()
     assert (genome / "compress.py").exists()
+    assert (genome / "memory.py").exists()
     assert (genome / "config.toml").exists()
 
 
@@ -33,6 +35,7 @@ def test_tool_impl_modules_exist(project_root: Path):
     assert (impl / "write_file.py").exists()
     assert (impl / "edit_file.py").exists()
     assert (impl / "list_dir.py").exists()
+    assert (impl / "web_search.py").exists()
 
 
 def test_logs_directory_exist(project_root: Path):

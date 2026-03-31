@@ -3,7 +3,7 @@
 > **文档性质**：Living Document，项目所有讨论精华的唯一汇聚点
 > **维护规则**：每轮重要讨论后更新；只保留经过审阅的共识和关键洞察；过时的内容标记而非删除
 > **创建日期**：2026-03-30
-> **最后更新**：2026-03-30（第五轮：正式技术设计方案 + PydanticAI 调研）
+> **最后更新**：2026-03-31（Seed 2.0 全面重构完成）
 
 ---
 
@@ -292,6 +292,9 @@ Pano/
 | 2026-03-31 | 多轮进化修复机制 | 失败不立即回滚，最多 3 次修复 | Dx 指示 |
 | 2026-03-31 | 自我认知 prompt | 完整告知 LLM 自身身份、代码结构、宪法 | Dx 指示，TL 实施 |
 | 2026-03-31 | 多模型预设支持 | deepseek/kimi/qwen 切换，CLI --model 参数 | Dx 指示 |
+| 2026-03-31 | Seed 2.0 全面重构 | step/Session 分层 + reviewer + memory + web_search + chat | Dx 指示 |
+| 2026-03-31 | Reviewer agent | 嵌入式审阅者，独立 LLM 上下文，两轮 review 协议 | Dx 设计 |
+| 2026-03-31 | 进化 prompt 分离 | system_prompt 和 task 独立传入 run() | TL 实施 |
 
 ---
 
@@ -307,9 +310,55 @@ PydanticAI（v1.70.0）是 MACS 的核心框架，提供类型安全工具注册
 
 ---
 
-## 九、Seed 后续：Phase 0 方向
+## 九、Seed 2.0：全面重构
 
-Seed 实验已完成。Phase 0 的规划将在下一轮讨论中敲定。
+Seed 1.0 完成后，在 `seed-2.0` 分支上进行了全面重构，验证了以下关键机制：
+
+### 9.1 架构升级
+
+**step/Session 分层**：agent.py 从单一 run() 函数重构为 StepResult + Session + step() 三层架构。run() 和 chat() 复用同一个 step() 核心，消除了 Seed 1.0 中 Gen6 不得不复制整个循环的问题。
+
+**进化 prompt 分离**：evolver 现在将 evolution system_prompt 和 user task 分开传入 run()，不再把完整进化 prompt 塞在 user message 里。
+
+### 9.2 新能力
+
+| 能力 | 实现 | 意义 |
+|------|------|------|
+| 对话模式 | `pano chat` + agent.chat() | 多轮交互，Session 跨轮次持久化 |
+| 对话中进化 | evolve trigger detection | 用户在对话中说"进化"即可触发 |
+| Web 搜索 | web_search tool (DuckDuckGo) | Agent 可查阅互联网信息 |
+| 跨对话记忆 | memory.py + logs/memory.jsonl | 上下文跨 Session 持久化 |
+| Reviewer agent | reviewer.py (独立 LLM 上下文) | 进化质量把关，两轮 review 协议 |
+
+### 9.3 Reviewer 设计要点
+
+- 在 pytest 通过**之后**介入——审的是"代码能跑但改得好不好"
+- 使用完全独立的 LLM 上下文（不共享进化 agent 对话历史）
+- 两轮协议：Round 1 可 rework/pass/reject；Round 2 只可 pass/reject
+- 微调能力：pass + tweaks → 使用 edit_file 应用微调 → 重跑 pytest
+- 故障降级：reviewer 调用失败时默认 pass，不阻塞进化
+- 模型可配置，默认 qwen-plus
+
+### 9.4 进化循环 v2 全景
+
+```
+evolve()
+  ├─ 1. 读取上下文（genome 源码 + 进化日志 + 工作日志 + memory）
+  ├─ 2. git snapshot
+  ├─ 3. 进化 agent 修改代码（最多 3 次 pytest 修复）
+  ├─ 4. pytest 通过 → Reviewer
+  │     ├─ rework → agent 重做 → pytest → Reviewer Round 2
+  │     ├─ pass (+ tweaks) → apply tweaks → pytest → commit
+  │     └─ reject → revert
+  ├─ 5. agent 自检（铁律3）
+  └─ 6. commit + 记录进化日志 + 保存 memory
+```
+
+---
+
+## 十、Seed 后续：Phase 0 方向
+
+Seed 2.0 完成后，Phase 0 的规划将在下一轮讨论中敲定。
 
 初步方向（详见 `ideas.md`）：
 1. Docker 沙箱执行（隔离进化环境）

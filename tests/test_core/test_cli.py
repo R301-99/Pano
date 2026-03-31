@@ -72,6 +72,32 @@ def test_evolve_with_hint():
     assert "improve compression" in result.output
 
 
+def test_evolve_with_reviewer_info():
+    mock_result = {
+        "success": True,
+        "generation": 2,
+        "diff_summary": "1 file changed",
+        "git_commit": "def456",
+        "reviewer": {
+            "verdict": "pass",
+            "reason": "Good improvement",
+            "rounds": 1,
+        },
+    }
+    with patch("pano.core.evolver.evolve", new_callable=AsyncMock) as m:
+        m.return_value = mock_result
+        result = runner.invoke(app, ["evolve"])
+    assert result.exit_code == 0
+    assert "Reviewer" in result.output
+    assert "pass" in result.output
+
+
 def test_log_no_file():
     result = runner.invoke(app, ["log"])
     assert result.exit_code == 0
+
+
+def test_chat_help():
+    result = runner.invoke(app, ["chat", "--help"])
+    assert result.exit_code == 0
+    assert "dialogue" in result.output.lower() or "chat" in result.output.lower()

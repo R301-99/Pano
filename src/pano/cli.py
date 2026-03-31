@@ -1,4 +1,4 @@
-"""Pano CLI — Typer application with work/evolve subcommands."""
+"""Pano CLI — Typer application with work/evolve/chat/log subcommands."""
 
 from __future__ import annotations
 
@@ -29,8 +29,10 @@ def main(
     version: Annotated[
         bool | None,
         typer.Option(
-            "--version", "-V",
-            callback=_version_callback, is_eager=True,
+            "--version",
+            "-V",
+            callback=_version_callback,
+            is_eager=True,
         ),
     ] = None,
 ) -> None:
@@ -53,6 +55,9 @@ def _build_config(model_preset: str = "") -> dict:
     return config
 
 
+# ---- work ----
+
+
 @app.command()
 def work(
     task: Annotated[str, typer.Argument(help="Task description")] = "",
@@ -67,7 +72,8 @@ def work(
     model: Annotated[
         str,
         typer.Option(
-            "--model", "-m",
+            "--model",
+            "-m",
             help="Model preset: qwen-flash, qwen-plus, deepseek, kimi",
         ),
     ] = "",
@@ -78,6 +84,7 @@ def work(
         raise typer.Exit(1)
     if file:
         from pathlib import Path
+
         task = Path(file).read_text().strip()
 
     console.print(f"[bold]Task:[/bold] {task}\n")
@@ -86,8 +93,11 @@ def work(
         console.print(text)
 
     from pano.core.runner import run_agent
+
     result = asyncio.run(
-        run_agent(task, workspace=workspace, on_text=on_text, model_preset=model)
+        run_agent(
+            task, workspace=workspace, on_text=on_text, model_preset=model
+        )
     )
 
     console.print()
@@ -104,6 +114,68 @@ def work(
         raise typer.Exit(1)
 
 
+# ---- chat ----
+
+
+@app.command()
+def chat(
+    workspace: Annotated[
+        str,
+        typer.Option("--workspace", "-w", help="Working directory"),
+    ] = "workspace",
+    model: Annotated[
+        str,
+        typer.Option(
+            "--model",
+            "-m",
+            help="Model preset: qwen-flash, qwen-plus, deepseek, kimi",
+        ),
+    ] = "",
+) -> None:
+    """Start interactive multi-turn dialogue."""
+    console.print("[bold]Pano 对话模式[/bold]")
+    console.print(
+        "[dim]输入 quit 退出 | 输入 evolve 触发进化[/dim]\n"
+    )
+
+    config = _build_config(model)
+
+    def on_text(text: str) -> None:
+        console.print(text)
+
+    async def _run() -> None:
+        async def on_evolve() -> None:
+            console.print("\n[yellow]触发进化...[/yellow]\n")
+            from pano.core.evolver import evolve as do_evolve
+
+            result = await do_evolve(config=config, on_text=on_text)
+            gen = result.get("generation", "?")
+            if result.get("success"):
+                console.print(
+                    f"[green]Gen{gen} 进化成功！"
+                    f"建议重启以加载新代码。[/green]\n"
+                )
+            else:
+                console.print(
+                    f"[red]Gen{gen} 进化失败并已回滚。[/red]\n"
+                )
+
+        from pano.core.runner import chat_agent
+
+        await chat_agent(
+            workspace=workspace,
+            on_text=on_text,
+            on_evolve=on_evolve,
+            model_preset=model,
+        )
+
+    asyncio.run(_run())
+    console.print("\n[dim]对话结束。[/dim]")
+
+
+# ---- evolve ----
+
+
 @app.command()
 def evolve(
     hint: Annotated[
@@ -113,7 +185,8 @@ def evolve(
     model: Annotated[
         str,
         typer.Option(
-            "--model", "-m",
+            "--model",
+            "-m",
             help="Model preset: qwen-flash, qwen-plus, deepseek, kimi",
         ),
     ] = "",
@@ -130,6 +203,7 @@ def evolve(
     config = _build_config(model)
 
     from pano.core.evolver import evolve as do_evolve
+
     result = asyncio.run(do_evolve(config=config, hint=hint, on_text=on_text))
 
     console.print()
@@ -137,25 +211,43 @@ def evolve(
     if result.get("success"):
         attempt = result.get("attempt", 1)
         diff = result.get("diff_summary", "")
-        msg = f"[green]✓ Gen{gen} 进化成功"
-        if attempt > 1:
+        msg = f"[green]Gen{gen} 进化成功"
+        if attempt and attempt > 1:
             msg += f"（第{attempt}次尝试）"
         msg += "[/green]"
         console.print(msg)
         if diff:
             console.print(f"[dim]{diff}[/dim]")
-        console.print(f"[dim]Commit: {result.get('git_commit', 'n/a')}[/dim]")
+        console.print(
+            f"[dim]Commit: {result.get('git_commit', 'n/a')}[/dim]"
+        )
+
+        reviewer = result.get("reviewer")
+        if reviewer:
+            rv = reviewer.get("verdict", "n/a")
+            rr = reviewer.get("reason", "")[:80]
+            rn = reviewer.get("rounds", 0)
+            console.print(
+                f"[dim]Reviewer: {rv} ({rn} rounds) — {rr}[/dim]"
+            )
     else:
         all_violations = result.get("all_violations", [])
         attempts = result.get("attempts", 1)
         console.print(
-            f"[red]✗ Gen{gen} 进化失败（{attempts}次尝试后回滚）[/red]"
+            f"[red]Gen{gen} 进化失败（{attempts}次尝试后回滚）[/red]"
         )
+        if result.get("reviewer_verdict"):
+            rv = result["reviewer_verdict"]
+            rr = result.get("reviewer_reason", "")[:80]
+            console.print(f"  [red]Reviewer: {rv} — {rr}[/red]")
         if all_violations:
             last = all_violations[-1]
             for v in last:
                 console.print(f"  [red]{v}[/red]")
         raise typer.Exit(1)
+
+
+# ---- log ----
 
 
 @app.command()
@@ -185,4 +277,13 @@ def log(
         hint_short = (entry.get("hint", "") or "")[:40]
         extra = f"  [{hint_short}]" if hint_short else ""
         attempt_info = f"  attempt={attempt}" if attempt else ""
-        console.print(f"  gen{gen}  {ts}  {passed}{attempt_info}{extra}")
+
+        reviewer = entry.get("reviewer")
+        rev_info = ""
+        if reviewer:
+            rev_info = f"  rev={reviewer.get('verdict', '?')}"
+
+        console.print(
+            f"  gen{gen}  {ts}  {passed}"
+            f"{attempt_info}{rev_info}{extra}"
+        )

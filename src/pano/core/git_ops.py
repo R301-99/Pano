@@ -69,3 +69,9 @@ def has_uncommitted_changes() -> bool:
     """Check if there are uncommitted changes."""
     r = _run("git status --porcelain")
     return bool(r.stdout.strip())
+
+
+def diff_from(ref: str) -> str:
+    """Return full diff text from a specific ref to current working tree."""
+    r = _run(f"git diff {ref}")
+    return r.stdout.strip()

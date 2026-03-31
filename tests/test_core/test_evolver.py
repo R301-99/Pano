@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from pano.core.evolver import _build_repair_prompt, _next_generation, _read_genome_source
+from pano.core.evolver import (
+    _build_evolution_messages,
+    _build_repair_prompt,
+    _build_rework_prompt,
+    _next_generation,
+    _read_genome_source,
+)
 
 
 def test_next_generation_no_log(tmp_path):
@@ -17,8 +23,10 @@ def test_next_generation_no_log(tmp_path):
 def test_next_generation_with_entries(tmp_path):
     log = tmp_path / "evolution.jsonl"
     log.write_text(
-        json.dumps({"generation": 1}) + "\n"
-        + json.dumps({"generation": 2}) + "\n"
+        json.dumps({"generation": 1})
+        + "\n"
+        + json.dumps({"generation": 2})
+        + "\n"
     )
     with patch("pano.core.evolver.EVOLUTION_LOG", log):
         assert _next_generation() == 3
@@ -28,6 +36,7 @@ def test_read_genome_source():
     source = _read_genome_source()
     assert "agent.py" in source
     assert "tools.py" in source
+    assert "memory.py" in source
     assert "config.toml" in source
 
 
@@ -36,3 +45,31 @@ def test_build_repair_prompt():
     assert "第 1 次修改" in prompt
     assert "pytest" in prompt
     assert "修复" in prompt
+
+
+def test_build_evolution_messages_with_hint():
+    system, task = _build_evolution_messages(
+        genome_source="source code",
+        recent_evo_log="log",
+        recent_work_log="work log",
+        hint="improve compression",
+    )
+    assert "Pano" in system
+    assert "improve compression" in task
+    assert "source code" in task
+
+
+def test_build_evolution_messages_no_hint():
+    system, task = _build_evolution_messages(
+        genome_source="src",
+        recent_evo_log="log",
+        recent_work_log="wlog",
+        hint="",
+    )
+    assert "审阅上方源代码" in task
+
+
+def test_build_rework_prompt():
+    prompt = _build_rework_prompt("fix the naming conventions")
+    assert "Reviewer" in prompt
+    assert "fix the naming conventions" in prompt

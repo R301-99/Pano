@@ -91,6 +91,11 @@ def load_genome_config(config_path: Path | None = None) -> dict[str, Any]:
             "recent_log_count": 5,
             "recent_work_log_count": 3,
         },
+        "reviewer": {
+            "enabled": True,
+            "model_preset": "qwen-plus",
+            "max_rounds": 2,
+        },
     }
 
     if config_path is None:

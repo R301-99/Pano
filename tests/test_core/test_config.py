@@ -18,7 +18,14 @@ def test_load_genome_config_defaults():
 
 def test_load_genome_config_from_file():
     from pathlib import Path
-    config_path = Path(__file__).parent.parent.parent / "src" / "pano" / "genome" / "config.toml"
+
+    config_path = (
+        Path(__file__).parent.parent.parent
+        / "src"
+        / "pano"
+        / "genome"
+        / "config.toml"
+    )
     config = load_genome_config(config_path)
     assert config["tools"]["command_timeout"] == 30
 
@@ -38,3 +45,11 @@ def test_resolve_model_preset():
 def test_evolution_max_attempts():
     config = load_genome_config()
     assert config["evolution"]["max_attempts"] == 3
+
+
+def test_reviewer_config_defaults():
+    config = load_genome_config()
+    assert "reviewer" in config
+    assert config["reviewer"]["enabled"] is True
+    assert config["reviewer"]["model_preset"] == "qwen-plus"
+    assert config["reviewer"]["max_rounds"] == 2
