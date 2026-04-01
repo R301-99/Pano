@@ -25,8 +25,12 @@ def load_recent(n: int = 10) -> list[dict]:
 
 
 def save(source: str, content: str) -> None:
-    """Append a memory entry."""
+    """Append a memory entry, skipping near-duplicates of recent entries."""
     MEMORY_LOG.parent.mkdir(parents=True, exist_ok=True)
+
+    if _is_duplicate(content):
+        return
+
     entry = {
         "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
         "source": source,
@@ -34,3 +38,25 @@ def save(source: str, content: str) -> None:
     }
     with open(MEMORY_LOG, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _is_duplicate(content: str, threshold: float = 0.85) -> bool:
+    """Check if content is too similar to any of the last 5 entries."""
+    recent = load_recent(5)
+    if not recent:
+        return False
+    content_lower = content.lower().strip()
+    for entry in recent:
+        existing = entry.get("content", "").lower().strip()
+        if not existing:
+            continue
+        shorter = min(len(content_lower), len(existing))
+        if shorter == 0:
+            continue
+        common = sum(
+            1 for a, b in zip(content_lower, existing) if a == b
+        )
+        similarity = common / max(len(content_lower), len(existing))
+        if similarity >= threshold:
+            return True
+    return False

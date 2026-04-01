@@ -42,3 +42,10 @@ def test_full_context_has_sections():
     assert "项目元认知" in ctx
     assert "代码结构" in ctx
     assert "进化历史" in ctx
+
+
+def test_project_meta_v298_features():
+    """v2.98: Meta should mention new features."""
+    meta = build_project_meta()
+    assert "v2.98" in meta
+    assert "bash" in meta.lower() or "工具" in meta

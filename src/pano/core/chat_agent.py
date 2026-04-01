@@ -106,7 +106,16 @@ async def chat_agent_decide(
     ]
 
     if chat_history:
-        for msg in chat_history[-6:]:
+        from pano.genome.compress import estimate_tokens
+
+        budget = 6000
+        selected: list[dict] = []
+        for msg in reversed(chat_history):
+            candidate = [msg, *selected]
+            if estimate_tokens(candidate) > budget:
+                break
+            selected.insert(0, msg)
+        for msg in selected:
             messages.append(msg)
 
     messages.append({"role": "user", "content": user_message})

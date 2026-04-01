@@ -10,6 +10,12 @@ from pano.genome.tool_impl.edit_file import edit_file_tool
 from pano.genome.tool_impl.list_dir import list_dir_tool
 from pano.genome.tool_impl.read_file import read_file_tool
 from pano.genome.tool_impl.write_file import write_file_tool
+from pano.genome.tools import (
+    EVOLUTION_TOOL_SCHEMAS,
+    TOOL_SCHEMAS,
+    _truncate_output,
+    dispatch_tool,
+)
 
 
 class TestBase:
@@ -203,3 +209,56 @@ class TestListDir:
         r = await list_dir_tool("nope", workspace=str(tmp_workspace))
         assert not r.success
         assert "不存在" in r.error
+
+
+class TestToolSchemas:
+    """v2.98: Evolution tool set and dispatch restrictions."""
+
+    def test_evolution_schemas_no_bash(self):
+        names = {s["function"]["name"] for s in EVOLUTION_TOOL_SCHEMAS}
+        assert "bash" not in names
+        assert "web_search" not in names
+
+    def test_evolution_schemas_has_file_tools(self):
+        names = {s["function"]["name"] for s in EVOLUTION_TOOL_SCHEMAS}
+        assert "read_file" in names
+        assert "edit_file" in names
+        assert "write_file" in names
+        assert "list_dir" in names
+
+    def test_full_schemas_has_all(self):
+        names = {s["function"]["name"] for s in TOOL_SCHEMAS}
+        assert "bash" in names
+        assert "web_search" in names
+        assert "read_file" in names
+
+    async def test_dispatch_blocks_bash_in_evolution(self, tmp_workspace):
+        result = await dispatch_tool(
+            "bash",
+            {"command": "echo hello"},
+            workspace=str(tmp_workspace),
+            allowed_commands=["echo"],
+            evolution_mode=True,
+        )
+        assert "ERROR" in result
+        assert "进化模式" in result
+
+    async def test_dispatch_allows_read_in_evolution(self, tmp_workspace):
+        (tmp_workspace / "test.py").write_text("hello\n")
+        result = await dispatch_tool(
+            "read_file",
+            {"path": "test.py"},
+            workspace=str(tmp_workspace),
+            allowed_commands=[],
+            evolution_mode=True,
+        )
+        assert "hello" in result
+
+    def test_truncate_output_short(self):
+        assert _truncate_output("short") == "short"
+
+    def test_truncate_output_long(self):
+        long_text = "x" * 20000
+        truncated = _truncate_output(long_text)
+        assert len(truncated) < len(long_text)
+        assert "截断" in truncated

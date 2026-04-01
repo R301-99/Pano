@@ -1,4 +1,9 @@
-"""Tool schemas (OpenAI format) and dispatch router."""
+"""Tool schemas (OpenAI format) and dispatch router.
+
+v2.98: Tool sets are now mode-aware. Evolution mode uses a restricted
+set (read_file, edit_file, write_file, list_dir) — no bash, no web_search.
+This eliminates the root cause of Coder dead-loops (find/cat/python spam).
+"""
 
 from __future__ import annotations
 
@@ -9,146 +14,184 @@ from pano.genome.tool_impl.read_file import read_file_tool
 from pano.genome.tool_impl.web_search import web_search_tool
 from pano.genome.tool_impl.write_file import write_file_tool
 
+MAX_TOOL_OUTPUT_CHARS = 12000
+
+_SCHEMA_BASH: dict = {
+    "type": "function",
+    "function": {
+        "name": "bash",
+        "description": (
+            "执行 shell 命令。命令首个 token 必须在白名单内。"
+            "测试用 python -m pytest。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "string",
+                    "description": "要执行的 shell 命令",
+                },
+            },
+            "required": ["command"],
+        },
+    },
+}
+
+_SCHEMA_READ_FILE: dict = {
+    "type": "function",
+    "function": {
+        "name": "read_file",
+        "description": "读取文件内容（带行号）。大文件用 offset/limit 分段读取。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "文件路径（相对于 workspace）",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": "起始行号（从 1 开始）",
+                    "default": 1,
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "读取行数上限",
+                },
+            },
+            "required": ["path"],
+        },
+    },
+}
+
+_SCHEMA_WRITE_FILE: dict = {
+    "type": "function",
+    "function": {
+        "name": "write_file",
+        "description": "创建新文件或全文重写已有文件。已有文件会自动备份。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "文件路径（相对于 workspace）",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "要写入的完整内容",
+                },
+            },
+            "required": ["path", "content"],
+        },
+    },
+}
+
+_SCHEMA_EDIT_FILE: dict = {
+    "type": "function",
+    "function": {
+        "name": "edit_file",
+        "description": (
+            "SEARCH/REPLACE 精准编辑。search 必须与文件内容完全匹配（含缩进）。"
+            "search 为空则在文件末尾追加。多处匹配会拒绝，需提供更多上下文。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "文件路径（相对于 workspace）",
+                },
+                "search": {
+                    "type": "string",
+                    "description": "要查找的内容（精确匹配）",
+                },
+                "replace": {
+                    "type": "string",
+                    "description": "替换为的新内容",
+                },
+            },
+            "required": ["path", "search", "replace"],
+        },
+    },
+}
+
+_SCHEMA_LIST_DIR: dict = {
+    "type": "function",
+    "function": {
+        "name": "list_dir",
+        "description": "列出目录内容（文件名、类型、大小）。隐藏文件不显示。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "目录路径（相对于 workspace）",
+                    "default": ".",
+                },
+            },
+            "required": [],
+        },
+    },
+}
+
+_SCHEMA_WEB_SEARCH: dict = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": (
+            "搜索互联网。返回标题+摘要+URL列表。"
+            "用于查阅最佳实践、开源实现、API 文档等。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "搜索关键词",
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": "最大结果数（默认 5）",
+                    "default": 5,
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
 TOOL_SCHEMAS: list[dict] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "bash",
-            "description": (
-                "执行 shell 命令。命令首个 token 必须在白名单内。"
-                "测试用 python -m pytest。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {
-                        "type": "string",
-                        "description": "要执行的 shell 命令",
-                    },
-                },
-                "required": ["command"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "read_file",
-            "description": "读取文件内容（带行号）。大文件用 offset/limit 分段读取。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "文件路径（相对于 workspace）",
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "description": "起始行号（从 1 开始）",
-                        "default": 1,
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "读取行数上限",
-                    },
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "write_file",
-            "description": "创建新文件或全文重写已有文件。已有文件会自动备份。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "文件路径（相对于 workspace）",
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": "要写入的完整内容",
-                    },
-                },
-                "required": ["path", "content"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "edit_file",
-            "description": (
-                "SEARCH/REPLACE 精准编辑。search 必须与文件内容完全匹配（含缩进）。"
-                "search 为空则在文件末尾追加。多处匹配会拒绝，需提供更多上下文。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "文件路径（相对于 workspace）",
-                    },
-                    "search": {
-                        "type": "string",
-                        "description": "要查找的内容（精确匹配）",
-                    },
-                    "replace": {
-                        "type": "string",
-                        "description": "替换为的新内容",
-                    },
-                },
-                "required": ["path", "search", "replace"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "list_dir",
-            "description": "列出目录内容（文件名、类型、大小）。隐藏文件不显示。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "目录路径（相对于 workspace）",
-                        "default": ".",
-                    },
-                },
-                "required": [],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "web_search",
-            "description": (
-                "搜索互联网。返回标题+摘要+URL列表。"
-                "用于查阅最佳实践、开源实现、API 文档等。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "搜索关键词",
-                    },
-                    "max_results": {
-                        "type": "integer",
-                        "description": "最大结果数（默认 5）",
-                        "default": 5,
-                    },
-                },
-                "required": ["query"],
-            },
-        },
-    },
+    _SCHEMA_BASH,
+    _SCHEMA_READ_FILE,
+    _SCHEMA_WRITE_FILE,
+    _SCHEMA_EDIT_FILE,
+    _SCHEMA_LIST_DIR,
+    _SCHEMA_WEB_SEARCH,
 ]
+
+EVOLUTION_TOOL_SCHEMAS: list[dict] = [
+    _SCHEMA_READ_FILE,
+    _SCHEMA_EDIT_FILE,
+    _SCHEMA_WRITE_FILE,
+    _SCHEMA_LIST_DIR,
+]
+
+_EVOLUTION_TOOL_NAMES = frozenset(
+    s["function"]["name"] for s in EVOLUTION_TOOL_SCHEMAS
+)
+
+
+def _truncate_output(text: str) -> str:
+    """Hard-cap tool output to prevent context explosion."""
+    if len(text) <= MAX_TOOL_OUTPUT_CHARS:
+        return text
+    half = MAX_TOOL_OUTPUT_CHARS // 2 - 50
+    return (
+        text[:half]
+        + f"\n\n... [截断: 原始输出 {len(text)} 字符, "
+        f"已保留首尾各 ~{half} 字符] ...\n\n"
+        + text[-half:]
+    )
 
 
 async def dispatch_tool(
@@ -158,8 +201,20 @@ async def dispatch_tool(
     workspace: str,
     allowed_commands: list[str],
     command_timeout: int = 30,
+    evolution_mode: bool = False,
 ) -> str:
-    """Route a tool call to its implementation. Returns output string."""
+    """Route a tool call to its implementation. Returns output string.
+
+    In evolution_mode, only file-operation tools are allowed.
+    Bash and web_search calls are rejected with a clear error.
+    """
+    if evolution_mode and name not in _EVOLUTION_TOOL_NAMES:
+        return (
+            f"ERROR: 进化模式下不允许使用 {name}。"
+            f"可用工具: {', '.join(sorted(_EVOLUTION_TOOL_NAMES))}。"
+            "请直接使用 read_file → edit_file 修改代码。"
+        )
+
     if name == "bash":
         result = await bash_tool(
             args.get("command", ""),
@@ -201,5 +256,5 @@ async def dispatch_tool(
         return f"未知工具: {name}"
 
     if result.success:
-        return result.output
+        return _truncate_output(result.output)
     return f"ERROR: {result.error}"

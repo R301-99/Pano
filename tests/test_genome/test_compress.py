@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from pano.genome.compress import compress_messages, estimate_tokens
+from pano.genome.compress import (
+    _trim_tool_outputs,
+    compress_messages,
+    estimate_tokens,
+)
 
 
 def _make_config(window: int = 32000, keep_last: int = 3) -> dict:
@@ -40,3 +44,29 @@ def test_compression_keeps_system_and_recent():
     assert result[0] == sys_msg
     assert "压缩" in result[1]["content"]
     assert result[-3:] == recent
+
+
+def test_trim_tool_outputs_preserves_recent():
+    """v2.98: Recent tool outputs should not be trimmed."""
+    msgs = [
+        {"role": "tool", "content": "x" * 5000},
+        {"role": "user", "content": "hi"},
+        {"role": "tool", "content": "y" * 5000},
+    ]
+    result = _trim_tool_outputs(msgs, max_chars=100)
+    assert len(result[-1]["content"]) == 5000
+
+
+def test_trim_tool_outputs_trims_old():
+    """v2.98: Old large tool outputs should be trimmed."""
+    msgs = [
+        {"role": "tool", "content": "x" * 5000},
+        {"role": "user", "content": "a"},
+        {"role": "user", "content": "b"},
+        {"role": "user", "content": "c"},
+        {"role": "user", "content": "d"},
+        {"role": "user", "content": "e"},
+    ]
+    result = _trim_tool_outputs(msgs, max_chars=100)
+    assert len(result[0]["content"]) < 5000
+    assert "截断" in result[0]["content"]

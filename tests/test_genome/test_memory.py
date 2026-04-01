@@ -32,13 +32,21 @@ def test_load_recent_limit(tmp_path):
     with patch("pano.genome.memory.MEMORY_LOG", log):
         from pano.genome.memory import load_recent, save
 
-        for i in range(20):
-            save("test", f"entry-{i}")
+        topics = [
+            "优化压缩算法", "修复CLI换行", "重构agent循环",
+            "升级Reviewer逻辑", "添加web搜索", "改进记忆系统",
+            "实现流式输出", "修复路径问题", "增强错误处理",
+            "优化token估算", "重写进化引擎", "添加dry-run",
+            "修复死循环", "改进Planner", "升级工具集",
+            "添加熔断机制", "优化上下文", "修复编码问题",
+            "重构配置管理", "添加进度回调",
+        ]
+        for topic in topics:
+            save("test", topic)
 
         entries = load_recent(n=5)
         assert len(entries) == 5
-        assert entries[0]["content"] == "entry-15"
-        assert entries[-1]["content"] == "entry-19"
+        assert entries[-1]["content"] == topics[-1]
 
 
 def test_save_creates_parent_dir(tmp_path):
@@ -67,3 +75,27 @@ def test_load_tolerates_bad_lines(tmp_path):
         assert len(entries) == 2
         assert entries[0]["content"] == "good"
         assert entries[1]["content"] == "also good"
+
+
+def test_save_dedup_skips_similar(tmp_path):
+    """v2.98: Near-duplicate entries should be skipped."""
+    log = tmp_path / "memory.jsonl"
+    with patch("pano.genome.memory.MEMORY_LOG", log):
+        from pano.genome.memory import load_recent, save
+
+        save("test", "优化压缩算法的性能")
+        save("test", "优化压缩算法的性能")
+        entries = load_recent()
+        assert len(entries) == 1
+
+
+def test_save_dedup_allows_different(tmp_path):
+    """v2.98: Distinct entries should both be saved."""
+    log = tmp_path / "memory.jsonl"
+    with patch("pano.genome.memory.MEMORY_LOG", log):
+        from pano.genome.memory import load_recent, save
+
+        save("test", "修复CLI换行问题")
+        save("test", "重构进化引擎架构")
+        entries = load_recent()
+        assert len(entries) == 2

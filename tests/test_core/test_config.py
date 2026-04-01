@@ -53,3 +53,10 @@ def test_reviewer_config_defaults():
     assert config["reviewer"]["enabled"] is True
     assert config["reviewer"]["model_preset"] == "qwen-plus"
     assert config["reviewer"]["max_rounds"] == 2
+
+
+def test_tool_budget_config():
+    """v2.98: tool_budget and error_threshold in config."""
+    config = load_genome_config()
+    assert config["agent"]["tool_budget"] == 40
+    assert config["agent"]["error_threshold"] == 5

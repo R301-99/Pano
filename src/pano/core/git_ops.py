@@ -1,16 +1,23 @@
-"""Git operations — snapshot, commit, revert, diff for the evolution loop."""
+"""Git operations — snapshot, commit, revert, diff for the evolution loop.
+
+v2.98: Added return code checking and error logging for robustness.
+"""
 
 from __future__ import annotations
 
+import logging
 import subprocess
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+_log = logging.getLogger(__name__)
 
 
-def _run(cmd: str, *, check: bool = False) -> subprocess.CompletedProcess[str]:
+def _run(
+    cmd: str, *, check: bool = False
+) -> subprocess.CompletedProcess[str]:
     """Run a git command in the project root."""
-    return subprocess.run(
+    result = subprocess.run(
         cmd,
         shell=True,
         capture_output=True,
@@ -18,27 +25,46 @@ def _run(cmd: str, *, check: bool = False) -> subprocess.CompletedProcess[str]:
         timeout=30,
         cwd=PROJECT_ROOT,
     )
+    if result.returncode != 0 and check:
+        _log.warning("git command failed: %s\nstderr: %s", cmd, result.stderr)
+    return result
 
 
 def snapshot(tag: str) -> str:
     """Create a git snapshot before evolution. Returns the commit SHA."""
     _run("git add -A")
-    _run(f'git -c commit.gpgsign=false commit --allow-empty -m "snapshot: {tag}"')
-    return _run("git rev-parse HEAD").stdout.strip()
+    r = _run(
+        f'git -c commit.gpgsign=false commit --allow-empty -m "snapshot: {tag}"'
+    )
+    if r.returncode != 0:
+        _log.warning("snapshot commit failed: %s", r.stderr.strip())
+    sha = _run("git rev-parse HEAD").stdout.strip()
+    if not sha:
+        raise RuntimeError("Failed to get HEAD SHA after snapshot")
+    return sha
 
 
 def commit(message: str) -> str:
     """Stage all changes and commit. Returns the new commit SHA."""
     _run("git add -A")
-    r = _run(f'git -c commit.gpgsign=false commit -m "{message}"')
+    safe_msg = message.replace('"', "'")
+    r = _run(f'git -c commit.gpgsign=false commit -m "{safe_msg}"')
     if r.returncode != 0:
-        _run('git -c commit.gpgsign=false commit --allow-empty -m "' + message + '"')
-    return _run("git rev-parse HEAD").stdout.strip()
+        _run(
+            f'git -c commit.gpgsign=false commit --allow-empty -m "{safe_msg}"'
+        )
+    sha = _run("git rev-parse HEAD").stdout.strip()
+    return sha
 
 
 def revert(ref: str) -> None:
     """Hard reset to a previous commit ref."""
-    _run(f"git reset --hard {ref}")
+    if not ref:
+        _log.warning("revert called with empty ref, skipping")
+        return
+    r = _run(f"git reset --hard {ref}")
+    if r.returncode != 0:
+        _log.warning("revert failed: %s", r.stderr.strip())
     _run("git clean -fd")
 
 
@@ -52,13 +78,17 @@ def changed_files() -> list[str]:
     """Return list of files changed since last commit (staged + unstaged)."""
     r = _run("git diff --name-only HEAD")
     staged = _run("git diff --cached --name-only")
-    files = set(r.stdout.strip().splitlines() + staged.stdout.strip().splitlines())
+    files = set(
+        r.stdout.strip().splitlines() + staged.stdout.strip().splitlines()
+    )
     files.discard("")
     return sorted(files)
 
 
 def changed_files_from(ref: str) -> list[str]:
     """Return list of files changed since a specific ref."""
+    if not ref:
+        return []
     r = _run(f"git diff --name-only {ref}")
     files = set(r.stdout.strip().splitlines())
     files.discard("")
@@ -73,5 +103,7 @@ def has_uncommitted_changes() -> bool:
 
 def diff_from(ref: str) -> str:
     """Return full diff text from a specific ref to current working tree."""
+    if not ref:
+        return ""
     r = _run(f"git diff {ref}")
     return r.stdout.strip()

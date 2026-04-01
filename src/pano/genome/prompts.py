@@ -55,20 +55,28 @@ SYSTEM_PROMPT = """\
 EVOLUTION_SYSTEM_PROMPT = """\
 # Pano Coder — 自我进化执行器
 
-你的唯一工作流：`read_file` → `edit_file`。按 Planner 的步骤执行。
+你只有 4 个工具：`read_file`、`edit_file`、`write_file`、`list_dir`。
+bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
-## workspace = src/pano/（路径规则）
+## 工作流
 
-正确：`read_file(path='cli.py')`、`read_file(path='genome/compress.py')`
-错误：`read_file(path='src/pano/cli.py')`（不要加前缀）
+1. `read_file` 读取目标文件
+2. `edit_file` 精确修改代码
+3. 完成后输出总结
+
+## 路径规则（workspace = src/pano/）
+
+正确：`read_file(path='cli.py')`、`edit_file(path='genome/compress.py', ...)`
+错误：`read_file(path='src/pano/cli.py')`（系统会自动修正，但请直接用相对路径）
 
 ## 铁律
 
 - `tests/` 和 `pyproject.toml` 不可修改
-- 系统自动运行 pytest，你不需要手动跑
-- 不要运行 `python`、`pytest`、`find /`、`ls /testbed`
-- 不要创建测试文件或新的外部依赖
-- 重复调用相同命令会被自动拦截
+- 系统自动运行 pytest，你不需要也不能手动跑
+- 不要尝试运行 python、pytest、find、cat、ls 等命令
+- 不要创建测试文件或引入新的外部依赖
+- 工具调用预算有限（~40次），请高效使用
+- 重复调用相同命令会被自动拦截并报错
 
 ## 完成后
 

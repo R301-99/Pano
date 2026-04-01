@@ -194,18 +194,51 @@ def _attempt_merge_messages(group: list[dict]) -> dict:
     }
 
 
-def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict]:
-    """Compress context: keep system prompt + most recent N messages.
+def _trim_tool_outputs(messages: list[dict], max_chars: int = 3000) -> list[dict]:
+    """Trim large tool outputs to head+tail, preserving recent ones in full.
 
-    Preserves tool_call/tool message pairs to avoid LLM API errors.
-    Intentionally simple. This is a prime evolution target.
+    Only trims tool messages that are NOT in the last 4 messages.
+    """
+    if len(messages) <= 4:
+        return messages
+
+    result: list[dict] = []
+    cutoff = len(messages) - 4
+
+    for i, msg in enumerate(messages):
+        if (
+            i < cutoff
+            and msg.get("role") == "tool"
+            and isinstance(msg.get("content"), str)
+            and len(msg["content"]) > max_chars
+        ):
+            content = msg["content"]
+            half = max_chars // 2 - 30
+            trimmed = (
+                content[:half]
+                + f"\n[... 截断 {len(content)} → {max_chars} 字符 ...]\n"
+                + content[-half:]
+            )
+            result.append({**msg, "content": trimmed})
+        else:
+            result.append(msg)
+
+    return result
+
+
+def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict]:
+    """Compress context: trim tool outputs, then drop old messages if needed.
+
+    v2.98: Two-phase compression —
+    Phase 1: Trim large tool outputs (keep head+tail)
+    Phase 2: If still over budget, drop old messages (keep system + recent N)
     """
     agent_cfg = config.get("agent", {})
     window = agent_cfg.get("context_window", 32000)
     threshold = int(window * 0.8)
 
-    # Step 1: Pre-process consecutive tool messages to reduce token overhead
     processed = _merge_consecutive_tool_messages(messages)
+    processed = _trim_tool_outputs(processed)
 
     if estimate_tokens(processed) <= threshold:
         return processed

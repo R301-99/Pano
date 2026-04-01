@@ -1,9 +1,9 @@
-"""Evolver — the evolution pipeline engine (v2.96 open-access architecture).
+"""Evolver — the evolution pipeline engine.
 
 Pipeline: Planner → Coder → pytest → Reviewer → commit/revert
 
-v2.96: Coder workspace expanded to src/pano/ (full source access).
-Protection reduced to tests/ + pyproject.toml only.
+v2.98: Structured progress callbacks, evolution_mode enforcement,
+Coder contract injection, tool budget awareness.
 """
 
 from __future__ import annotations
@@ -32,39 +32,60 @@ SRC_DIR = PROJECT_ROOT / "src" / "pano"
 WORK_LOGS_DIR = PROJECT_ROOT / "logs" / "runs"
 
 
+def _emit(on_text: Any, phase: str, detail: str) -> None:
+    """Structured progress callback: [phase] detail."""
+    if on_text:
+        on_text(f"  [{phase}] {detail}")
+
+
 async def evolve(
     *,
     config: dict[str, Any],
     hint: str = "",
     on_text: Any = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Execute one evolution cycle: Planner → Coder → Reviewer → commit."""
+    """Execute one evolution cycle: Planner → Coder → Reviewer → commit.
+
+    dry_run=True stops after Planner phase (no Coder execution).
+    """
     generation = _next_generation()
     max_fix_attempts = config.get("evolution", {}).get("max_attempts", 3)
 
-    snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
+    if not dry_run:
+        snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
+    else:
+        snapshot_ref = ""
 
     # --- Phase 0: Planner designs task plan ---
     task_plan = ""
     reviewer_cfg = config.get("reviewer", {})
 
     if reviewer_cfg.get("enabled", True) and hint:
-        if on_text:
-            on_text(" [planner] 规划中...")
+        _emit(on_text, "planner", "规划中...")
 
         from pano.core.planner import plan_task
 
         task_plan = await plan_task(
             task=hint, config=config, is_evolution=True,
         )
-        if on_text and task_plan:
+        if task_plan:
             preview = task_plan[:120].replace("\n", " ")
-            on_text(f" [planner] {preview}...")
+            _emit(on_text, "planner", preview + "...")
 
         if task_plan and task_plan != hint:
             _save_planner_memory(generation, task_plan)
 
+    if dry_run:
+        return {
+            "success": True,
+            "generation": generation,
+            "dry_run": True,
+            "plan": task_plan,
+        }
+
     # --- Phase 1: Coder executes plan ---
+    _emit(on_text, "coder", "准备执行...")
     genome_source = _read_genome_source()
     recent_evo_log = build_evolution_history()
     recent_work_log = _read_recent_work_log(config)
@@ -91,16 +112,17 @@ async def evolve(
             repair_task = _build_repair_prompt(
                 all_violations[-1], fix_attempt
             )
-            if on_text:
-                on_text(
-                    f" [fix {fix_attempt}/{max_fix_attempts}] 修复中..."
-                )
+            _emit(
+                on_text, "fix",
+                f"{fix_attempt}/{max_fix_attempts} 修复中...",
+            )
             result = await invoke_coder(
                 plan=repair_task,
                 config=evo_config,
                 workspace=str(SRC_DIR),
                 on_text=on_text,
                 system_prompt=system_prompt,
+                evolution_mode=True,
             )
         else:
             result = await invoke_coder(
@@ -109,18 +131,26 @@ async def evolve(
                 workspace=str(SRC_DIR),
                 on_text=on_text,
                 system_prompt=system_prompt,
+                evolution_mode=True,
             )
 
         agent_reasoning = result.get("output", "")
+        coder_stats = (
+            f"tools={result.get('tool_calls_count', '?')}"
+            f" errors={result.get('errors_count', '?')}"
+            f" time={result.get('elapsed_seconds', '?')}s"
+        )
+        _emit(on_text, "coder", f"完成 ({coder_stats})")
 
+        _emit(on_text, "pytest", "验证中...")
         passed, violations = check_quick(snapshot_ref)
         if passed:
+            _emit(on_text, "pytest", "通过 ✓")
             pytest_passed = True
             break
         all_violations.append(violations)
-        if on_text:
-            for v in violations:
-                on_text(f"  [!] {v}")
+        for v in violations:
+            _emit(on_text, "pytest", f"✗ {v}")
 
     if not pytest_passed:
         revert(snapshot_ref)
@@ -135,12 +165,16 @@ async def evolve(
     review_info: dict[str, Any] = {}
 
     if reviewer_cfg.get("enabled", True):
+        _emit(on_text, "reviewer", "独立审阅中...")
         review_info = await _run_reviewer(
             snapshot_ref=snapshot_ref,
             agent_reasoning=agent_reasoning,
             config=config,
             on_text=on_text,
         )
+        verdict = review_info.get("verdict", "?")
+        _emit(on_text, "reviewer", f"结论: {verdict}")
+
         if not review_info.get("accepted", False):
             revert(snapshot_ref)
             record = {
@@ -157,8 +191,10 @@ async def evolve(
             return {"success": False, "generation": generation, **record}
 
     # --- Phase 3: Self-check ---
+    _emit(on_text, "selfcheck", "自检中...")
     self_ok = await check_self(config)
     if not self_ok:
+        _emit(on_text, "selfcheck", "自检失败 ✗")
         revert(snapshot_ref)
         record = {
             "timestamp": _now_iso(),
@@ -171,11 +207,13 @@ async def evolve(
         _append_log(record)
         _save_memory_on_evolve(generation, success=False, hint=hint)
         return {"success": False, "generation": generation, **record}
+    _emit(on_text, "selfcheck", "通过 ✓")
 
     # --- Phase 4: Commit ---
     diff = diff_summary()
     commit_hash = commit(f"evolve: gen{generation}")
     files = changed_files_from(snapshot_ref)
+    _emit(on_text, "commit", f"{commit_hash[:8]} ({len(files)} files)")
 
     record = {
         "timestamp": _now_iso(),
@@ -225,16 +263,12 @@ async def _run_reviewer(
         and not any(p in f for p in log_only_patterns)
     ]
     if not substantive:
-        if on_text:
-            on_text("  [reviewer] 无实质性代码修改，自动 reject")
+        _emit(on_text, "reviewer", "无实质性代码修改，自动 reject")
         return {
             "accepted": False,
             "verdict": "reject",
             "reason": "Coder 未产生任何实质性文件修改",
         }
-
-    if on_text:
-        on_text(" [reviewer] 独立审阅中...")
 
     review_result = await review(
         diff=diff_text,
@@ -244,8 +278,7 @@ async def _run_reviewer(
 
     verdict = review_result.verdict
     reason_short = review_result.reason[:100]
-    if on_text:
-        on_text(f"  Reviewer: {verdict} — {reason_short}")
+    _emit(on_text, "reviewer", f"{verdict} — {reason_short}")
 
     if verdict == "pass":
         return {
@@ -261,20 +294,17 @@ async def _run_reviewer(
             "reason": review_result.reason,
         }
 
-    if on_text:
-        on_text("  [reviewer] 微调中...")
+    _emit(on_text, "reviewer", "微调中...")
     ok, errors = await apply_tweaks(
         review_result.tweaks, str(SRC_DIR)
     )
-    if errors and on_text:
-        for e in errors:
-            on_text(f"  [tweak] {e}")
+    for e in errors:
+        _emit(on_text, "tweak", e)
 
     passed, violations = check_quick(snapshot_ref)
     if not passed:
-        if on_text:
-            for v in violations:
-                on_text(f"  [!] {v}")
+        for v in violations:
+            _emit(on_text, "pytest", f"微调后 ✗ {v}")
         return {
             "accepted": False,
             "verdict": "reject",

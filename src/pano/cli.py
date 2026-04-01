@@ -1,7 +1,6 @@
 """Pano CLI — Typer application with work/evolve/chat/log subcommands.
 
-v2.95: Chat mode uses Chat Agent as unified entry point.
-Chat Agent decides: respond / delegate_planner / delegate_evolve.
+v2.98: Structured progress display, --dry-run support, evolution metrics.
 """
 
 from __future__ import annotations
@@ -11,17 +10,15 @@ import sys
 import time
 from typing import Annotated, Any
 
-# Fix terminal interaction issues
 try:
-    import readline
+    import readline  # noqa: F401 — enables arrow-key editing in input()
 except ImportError:
     pass
 
-# Set terminal encoding for proper UTF-8 handling on Windows
-if sys.platform == 'win32':
+if sys.platform == "win32":
     try:
-        sys.stdout.reconfigure(encoding='utf-8')
-        sys.stderr.reconfigure(encoding='utf-8')
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
     except Exception:
         pass
 
@@ -155,8 +152,9 @@ def chat(
 ) -> None:
     """Start interactive dialogue via Chat Agent (unified entry)."""
     console.print(Panel(
-        "[bold]Pano Chat[/bold] v2.97\n"
+        "[bold]Pano Chat[/bold] v2.98\n"
         "[dim]Chat Agent → Planner → Coder → Reviewer[/dim]\n"
+        "[dim]进化模式: bash 已禁用, 工具预算 40 次[/dim]\n"
         "[dim]quit 退出[/dim]",
         border_style="cyan",
     ))
@@ -164,13 +162,20 @@ def chat(
     config = _build_config(model)
 
     def on_tool(text: str) -> None:
-        # Strip ANSI escape sequences and filter unsafe control chars, preserving UTF-8 and newlines
         import re
-        ansi_escape = re.compile(r'\x1b\[[0-9;]*m')
-        stripped = ansi_escape.sub('', text)
-        clean_text = ''.join(c for c in stripped if c.isprintable() or c in '\n\r\t')
-        if clean_text.strip():
-            console.print(f"[dim]{clean_text}[/dim]")
+        ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
+        stripped = ansi_escape.sub("", text)
+        clean = "".join(
+            c for c in stripped if c.isprintable() or c in "\n\r\t"
+        )
+        if not clean.strip():
+            return
+        if clean.strip().startswith("[") and "]" in clean:
+            console.print(f"[dim]{clean}[/dim]")
+        elif clean.strip().startswith("→"):
+            console.print(f"[dim]{clean}[/dim]")
+        else:
+            console.print(f"[dim]{clean[:200]}[/dim]")
 
     async def _run() -> None:
         from pano.core.chat_agent import chat_agent_decide
@@ -319,6 +324,12 @@ async def _run_evolve(
         extra = f" — {reason[:60]}" if reason else ""
         console.print(f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n")
 
+    if result.get("dry_run"):
+        console.print("[yellow]Dry-run 模式：仅生成计划，未执行[/yellow]")
+        plan = result.get("plan", "")
+        if plan:
+            console.print(f"\n[dim]{plan[:500]}[/dim]\n")
+
 
 def _save_chat_memory(chat_history: list[dict]) -> None:
     """Save chat summary to cross-dialogue memory on exit."""
@@ -361,9 +372,17 @@ def evolve(
             help="Model preset: qwen-flash, qwen-plus, deepseek, kimi",
         ),
     ] = "",
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Only run Planner, skip Coder execution",
+        ),
+    ] = False,
 ) -> None:
     """Trigger one round of self-evolution."""
-    console.print("[bold]Pano Evolution[/bold] (Planner → Coder → Reviewer)")
+    mode = "Dry-run" if dry_run else "Planner → Coder → Reviewer"
+    console.print(f"[bold]Pano Evolution[/bold] ({mode})")
     if hint:
         console.print(f"[bold]Hint:[/bold] {hint}")
     console.print()
@@ -376,8 +395,15 @@ def evolve(
     from pano.core.evolver import evolve as do_evolve
 
     result = asyncio.run(
-        do_evolve(config=config, hint=hint, on_text=on_text)
+        do_evolve(config=config, hint=hint, on_text=on_text, dry_run=dry_run)
     )
+
+    if dry_run:
+        plan = result.get("plan", "")
+        if plan:
+            console.print(f"\n[dim]{plan[:800]}[/dim]")
+        console.print("\n[yellow]Dry-run 完成，未执行 Coder。[/yellow]")
+        return
 
     console.print()
     gen = result.get("generation", "?")

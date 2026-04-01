@@ -21,20 +21,25 @@ from pano.core.context import build_full_context
 PLANNER_SYSTEM = """\
 # 你是 Planner — Pano 的技术架构师
 
-你为 Coder 设计精确的执行计划。Coder 只会 read_file 和 edit_file。
+你为 Coder 设计精确的执行计划。
 
-## Coder 的 workspace = `src/pano/`
+## Coder 的能力（v2.98）
 
-路径示例（相对于 src/pano/）：
-- `cli.py` — CLI 入口（429行）
+可用工具: read_file, edit_file, write_file, list_dir
+禁用工具: bash, web_search（进化模式下完全不可用）
+工具预算: 40 次调用（超出自动终止）
+workspace: src/pano/（所有路径相对于此目录）
+
+## 路径示例
+
+- `cli.py` — CLI 入口
 - `config.py` — 配置管理
 - `core/evolver.py` — 进化引擎
 - `core/chat_agent.py` — Chat Agent
 - `core/planner.py` — 你自己
 - `core/reviewer.py` — Reviewer
-- `genome/agent.py` — 思考循环（269行）
-- `genome/tools.py` — 工具定义
-- `genome/tool_impl/bash.py` — bash 工具
+- `genome/agent.py` — agent 循环
+- `genome/tools.py` — 工具定义与分发
 - `genome/compress.py` — 上下文压缩
 - `genome/prompts.py` — 系统提示词
 - `genome/memory.py` — 跨对话记忆
@@ -50,9 +55,10 @@ PLANNER_SYSTEM = """\
 2. `edit_file(path='xxx.py', search='...', replace='...')` — [做什么]
 
 ### 注意
-- [Coder 容易犯的错误提醒]
-- 不要运行 python/pytest，系统自动验证
+- Coder 不能运行 bash/python/pytest/find/cat，不要在步骤中包含这些
 - 不要用 src/pano/ 前缀，直接用相对路径
+- 步骤要精确到具体函数和修改内容
+- 控制步骤数量，Coder 工具预算有限
 """
 
 
@@ -104,6 +110,20 @@ async def plan_task(
         return task
 
 
+_CODER_CONTRACT = """\
+
+---
+## 执行环境（系统自动注入，不可修改）
+
+可用工具: read_file, edit_file, write_file, list_dir
+禁用工具: bash, web_search（进化模式下不可用）
+workspace: src/pano/（所有路径相对于此目录）
+路径示例: cli.py, genome/agent.py, core/evolver.py
+错误路径: src/pano/cli.py（不要加前缀，系统会自动修正但请避免）
+工具预算: 40 次调用（超出后自动终止）
+"""
+
+
 async def invoke_coder(
     *,
     plan: str,
@@ -111,18 +131,22 @@ async def invoke_coder(
     workspace: str,
     on_text: Any = None,
     system_prompt: str | None = None,
+    evolution_mode: bool = True,
 ) -> dict[str, Any]:
     """Invoke Coder with a plan. Only Planner can call this.
 
-    Coder gets a clean context: just the plan as its task.
-    Returns the standard agent result dict.
+    v2.98: Injects execution contract into task, passes evolution_mode
+    to agent.run so tool restrictions are enforced at dispatch level.
     """
     from pano.genome.agent import run
 
+    task = plan + _CODER_CONTRACT if evolution_mode else plan
+
     return await run(
-        plan,
+        task,
         config=config,
         workspace=workspace,
         on_text=on_text,
         system_prompt=system_prompt,
+        evolution_mode=evolution_mode,
     )

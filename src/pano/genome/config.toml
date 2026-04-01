@@ -2,6 +2,8 @@
 max_turns = 50
 context_window = 32000
 keep_last_messages = 10
+tool_budget = 40
+error_threshold = 5
 
 [tools]
 allowed_commands = [

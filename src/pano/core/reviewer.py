@@ -209,7 +209,8 @@ def _build_review_prompt(*, diff: str, reasoning: str) -> str:
     sections.append(
         "## 请审阅\n\n"
         "以 JSON 格式回复：pass / tweak / reject。"
-        "tweaks 中 file 字段使用相对于 genome/ 的路径。"
+        "tweaks 中 file 字段使用相对于 src/pano/ 的路径"
+        "（如 genome/compress.py、cli.py、core/context.py）。"
     )
     return "\n\n".join(sections)
 

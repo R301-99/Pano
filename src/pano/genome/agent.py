@@ -1,8 +1,19 @@
-"""Agent loop — step/Session layered architecture for task execution and dialogue."""
+"""Agent loop — step/Session layered architecture for task execution and dialogue.
+
+v2.98: Major hardening —
+  - tool_budget: hard limit on total tool calls per run
+  - evolution_mode: restricted tool set (no bash/web_search)
+  - pattern-based repeat detection (not just identical calls)
+  - consecutive error circuit breaker
+  - auto path rewriting for src/pano/ prefix
+  - session metrics (tool_calls_count, errors_count, elapsed_time)
+  - tool output truncation via dispatch layer
+"""
 
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -12,7 +23,15 @@ import litellm
 
 from pano.genome.compress import compress_messages
 from pano.genome.prompts import load_system_prompt
-from pano.genome.tools import TOOL_SCHEMAS, dispatch_tool
+from pano.genome.tools import (
+    EVOLUTION_TOOL_SCHEMAS,
+    TOOL_SCHEMAS,
+    dispatch_tool,
+)
+
+DEFAULT_TOOL_BUDGET = 40
+DEFAULT_ERROR_THRESHOLD = 5
+LLM_TIMEOUT = 120
 
 
 class StepResult(Enum):
@@ -36,43 +55,93 @@ class Session:
     on_text: Callable[[str], None] | None = None
     last_response: str = ""
     last_error: str = ""
+    evolution_mode: bool = False
+
     _recent_calls: list[str] = field(default_factory=list)
+    _recent_tool_names: list[str] = field(default_factory=list)
+    _consecutive_errors: int = 0
+    tool_calls_count: int = 0
+    errors_count: int = 0
+    _start_time: float = field(default_factory=time.monotonic)
 
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
         """Serialize session state to the standard result dict."""
+        elapsed = time.monotonic() - self._start_time
         d: dict[str, Any] = {
             "output": self.last_response or self.last_error,
             "turns": self.turns,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "abandoned": abandoned,
+            "tool_calls_count": self.tool_calls_count,
+            "errors_count": self.errors_count,
+            "elapsed_seconds": round(elapsed, 1),
         }
         if abandoned and self.last_error:
             d["error"] = self.last_error
         return d
 
 
+def _rewrite_path_arg(args: dict, evolution_mode: bool) -> dict:
+    """Auto-strip src/pano/ prefix from path arguments in evolution mode."""
+    if not evolution_mode:
+        return args
+    path = args.get("path", "")
+    if not path:
+        return args
+    prefixes = ("src/pano/", "/src/pano/", "src\\pano\\")
+    for prefix in prefixes:
+        if path.startswith(prefix):
+            args = dict(args)
+            args["path"] = path[len(prefix):]
+            break
+    return args
+
+
 async def step(session: Session) -> StepResult:
     """Atomic operation: one LLM call -> dispatch tool_calls or return text."""
     config = session.config
+    tool_budget = config.get("agent", {}).get(
+        "tool_budget", DEFAULT_TOOL_BUDGET
+    )
+    error_threshold = config.get("agent", {}).get(
+        "error_threshold", DEFAULT_ERROR_THRESHOLD
+    )
+
+    if session.tool_calls_count >= tool_budget:
+        session.last_response = (
+            f"已达到工具调用上限 ({tool_budget})。"
+            "请总结已完成的修改。"
+        )
+        return StepResult.RESPONSE
+
+    schemas = (
+        EVOLUTION_TOOL_SCHEMAS
+        if session.evolution_mode
+        else TOOL_SCHEMAS
+    )
 
     try:
         response = await litellm.acompletion(
             model=config["model"],
             messages=session.messages,
-            tools=TOOL_SCHEMAS if TOOL_SCHEMAS else None,
+            tools=schemas if schemas else None,
             api_key=config.get("api_key"),
             api_base=config.get("api_base"),
+            timeout=LLM_TIMEOUT,
         )
     except Exception as e:
         session.last_error = f"LLM 调用失败: {e}"
+        session.errors_count += 1
         return StepResult.ERROR
 
     choice = response.choices[0]
     usage = getattr(response, "usage", None)
     if usage:
         session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
-        session.output_tokens += getattr(usage, "completion_tokens", 0) or 0
+        session.output_tokens += (
+            getattr(usage, "completion_tokens", 0) or 0
+        )
 
     msg = choice.message
 
@@ -90,21 +159,57 @@ async def step(session: Session) -> StepResult:
             except json.JSONDecodeError:
                 args = {}
 
+            args = _rewrite_path_arg(args, session.evolution_mode)
+
             if session.on_text:
                 session.on_text(f"  → {fn.name}({_brief_args(args)})")
 
+            session.tool_calls_count += 1
+
+            # --- Repeat detection (exact + pattern) ---
             call_sig = f"{fn.name}:{json.dumps(args, sort_keys=True)}"
             session._recent_calls.append(call_sig)
-            if len(session._recent_calls) > 5:
-                session._recent_calls = session._recent_calls[-5:]
+            if len(session._recent_calls) > 8:
+                session._recent_calls = session._recent_calls[-8:]
 
-            if session._recent_calls.count(call_sig) >= 3:
+            session._recent_tool_names.append(fn.name)
+            if len(session._recent_tool_names) > 8:
+                session._recent_tool_names = session._recent_tool_names[-8:]
+
+            is_exact_repeat = session._recent_calls.count(call_sig) >= 3
+            is_pattern_repeat = (
+                len(session._recent_tool_names) >= 5
+                and len(set(session._recent_tool_names[-5:])) == 1
+                and session._recent_tool_names[-1] == "bash"
+            )
+
+            if is_exact_repeat or is_pattern_repeat:
+                reason = (
+                    "完全相同的调用已执行3次"
+                    if is_exact_repeat
+                    else f"连续5次调用 {fn.name}"
+                )
                 session.messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
                     "content": (
-                        "ERROR: 检测到重复调用（相同命令已执行3次）。"
+                        f"ERROR: 检测到重复模式（{reason}）。"
                         "请停止重复，直接用 edit_file 修改代码。"
+                        "如果你已完成修改，请输出总结。"
+                    ),
+                })
+                session.errors_count += 1
+                session._consecutive_errors += 1
+                continue
+
+            # --- Budget check ---
+            if session.tool_calls_count > tool_budget:
+                session.messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": (
+                        f"ERROR: 工具调用预算已耗尽 ({tool_budget})。"
+                        "请立即总结你已完成的修改并结束。"
                     ),
                 })
                 continue
@@ -115,13 +220,32 @@ async def step(session: Session) -> StepResult:
                 workspace=session.workspace,
                 allowed_commands=allowed_commands,
                 command_timeout=command_timeout,
+                evolution_mode=session.evolution_mode,
             )
+
+            is_error = result.startswith("ERROR:")
+            if is_error:
+                session.errors_count += 1
+                session._consecutive_errors += 1
+            else:
+                session._consecutive_errors = 0
 
             session.messages.append({
                 "role": "tool",
                 "tool_call_id": tool_call.id,
                 "content": result,
             })
+
+            # --- Error circuit breaker ---
+            if session._consecutive_errors >= error_threshold:
+                session.messages.append({
+                    "role": "user",
+                    "content": (
+                        f"[系统] 连续 {error_threshold} 次工具调用失败。"
+                        "请停止当前方法，总结已完成的修改并结束。"
+                    ),
+                })
+                break
 
         session.messages = compress_messages(session.messages, config)
         session.turns += 1
@@ -149,9 +273,15 @@ async def run(
     workspace: str,
     on_text: Any = None,
     system_prompt: str | None = None,
+    evolution_mode: bool = False,
 ) -> dict[str, Any]:
     """Execute a single task: create Session -> loop step() -> return result."""
-    session = Session(config=config, workspace=workspace, on_text=on_text)
+    session = Session(
+        config=config,
+        workspace=workspace,
+        on_text=on_text,
+        evolution_mode=evolution_mode,
+    )
 
     sp = system_prompt or load_system_prompt()
     session.messages = [
