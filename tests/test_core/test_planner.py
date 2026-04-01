@@ -14,12 +14,14 @@ def test_planner_prompt_mentions_coder():
     assert "Coder" in PLANNER_SYSTEM
 
 
-def test_planner_prompt_has_reflection():
-    assert "自我反思" in PLANNER_SYSTEM
+def test_planner_prompt_has_workspace_paths():
+    """v2.97: Planner must tell Coder exact file paths."""
+    assert "cli.py" in PLANNER_SYSTEM
+    assert "genome/agent.py" in PLANNER_SYSTEM
+    assert "read_file" in PLANNER_SYSTEM
+    assert "edit_file" in PLANNER_SYSTEM
 
 
 def test_planner_prompt_has_output_format():
     assert "任务理解" in PLANNER_SYSTEM
-    assert "技术方案" in PLANNER_SYSTEM
-    assert "Coder 指令" in PLANNER_SYSTEM
-    assert "风险提示" in PLANNER_SYSTEM
+    assert "步骤" in PLANNER_SYSTEM

@@ -139,9 +139,9 @@ def chat(
 ) -> None:
     """Start interactive dialogue via Chat Agent (unified entry)."""
     console.print(Panel(
-        "[bold]Pano Chat[/bold] v2.95\n"
-        "[dim]Chat Agent 理解意图 → Planner 设计方案 → Coder 执行[/dim]\n"
-        "[dim]Reviewer 独立审阅 | quit 退出[/dim]",
+        "[bold]Pano Chat[/bold] v2.97\n"
+        "[dim]Chat Agent → Planner → Coder → Reviewer[/dim]\n"
+        "[dim]quit 退出[/dim]",
         border_style="cyan",
     ))
 

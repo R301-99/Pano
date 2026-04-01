@@ -36,6 +36,7 @@ class Session:
     on_text: Callable[[str], None] | None = None
     last_response: str = ""
     last_error: str = ""
+    _recent_calls: list[str] = field(default_factory=list)
 
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
         """Serialize session state to the standard result dict."""
@@ -92,6 +93,22 @@ async def step(session: Session) -> StepResult:
             if session.on_text:
                 session.on_text(f"  → {fn.name}({_brief_args(args)})")
 
+            call_sig = f"{fn.name}:{json.dumps(args, sort_keys=True)}"
+            session._recent_calls.append(call_sig)
+            if len(session._recent_calls) > 5:
+                session._recent_calls = session._recent_calls[-5:]
+
+            if session._recent_calls.count(call_sig) >= 3:
+                session.messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": (
+                        "ERROR: 检测到重复调用（相同命令已执行3次）。"
+                        "请停止重复，直接用 edit_file 修改代码。"
+                    ),
+                })
+                continue
+
             result = await dispatch_tool(
                 fn.name,
                 args,
@@ -111,21 +128,12 @@ async def step(session: Session) -> StepResult:
         return StepResult.TOOL_CALLS
 
     content = getattr(msg, "content", "") or ""
-    
-    # Defensive handling for empty/whitespace-only responses from LLM
-    # Auto-trigger retry by injecting a prompt rather than returning empty output
+
     if not content.strip():
-        if session.on_text:
-            session.on_text("  [检测到 LLM 返回空内容，触发自动重试...]")
-        # Append a retry hint to the conversation history
-        session.messages.append({
-            "role": "user",
-            "content": "[系统提示：请提供非空的回答内容]",
-        })
-        session.messages.append({"role": "assistant", "content": content})
+        session.last_response = "(LLM 返回空内容)"
         session.turns += 1
-        return StepResult.TOOL_CALLS  # Continue loop to trigger another generation
-    
+        return StepResult.RESPONSE
+
     session.last_response = content
     session.messages.append({"role": "assistant", "content": content})
     session.turns += 1

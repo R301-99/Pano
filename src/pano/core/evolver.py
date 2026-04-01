@@ -303,7 +303,7 @@ def _build_evolution_messages(
     system = load_evolution_prompt()
 
     sections: list[str] = []
-    sections.append("## 当前 src/pano/ 源代码\n\n" + genome_source)
+    sections.append(genome_source)
     sections.append("## 近期进化日志\n\n" + recent_evo_log)
     sections.append("## 近期工作日志\n\n" + recent_work_log)
 
@@ -354,31 +354,34 @@ def _next_generation() -> int:
 
 
 def _read_genome_source() -> str:
-    """Read all Python source files in src/pano/ into a single string.
+    """Build a concise project map instead of dumping all source code.
 
-    v2.96: expanded from genome/ to full src/pano/ for open-access evolution.
-    Truncates individual files to avoid context overflow.
+    v2.97: replaced full source dump with directory tree + file summaries.
+    Coder uses read_file to access specific files as needed.
     """
-    max_file_lines = 120
     parts: list[str] = []
+    parts.append("## 项目目录 (src/pano/)\n")
+
     for path in sorted(SRC_DIR.rglob("*.py")):
         if "__pycache__" in str(path):
             continue
         rel = path.relative_to(SRC_DIR)
         content = path.read_text(encoding="utf-8")
         lines = content.splitlines()
-        if len(lines) > max_file_lines:
-            truncated = "\n".join(lines[:max_file_lines])
-            truncated += f"\n# ... ({len(lines)} lines total, truncated)"
-            content = truncated
-        parts.append(f"### {rel}\n```python\n{content}```")
+        first_doc = ""
+        for line in lines:
+            stripped = line.strip().strip('"').strip("'")
+            if stripped and not stripped.startswith(("#", "from", "import", "__")):
+                first_doc = stripped[:60]
+                break
+        parts.append(f"- `{rel}` ({len(lines)} lines) — {first_doc}")
 
     toml_path = GENOME_DIR / "config.toml"
     if toml_path.exists():
         content = toml_path.read_text(encoding="utf-8")
-        parts.append(f"### genome/config.toml\n```toml\n{content}```")
+        parts.append(f"\n## genome/config.toml\n```toml\n{content}```")
 
-    return "\n\n".join(parts)
+    return "\n".join(parts)
 
 
 def _read_recent_work_log(config: dict) -> str:
