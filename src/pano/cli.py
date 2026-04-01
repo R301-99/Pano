@@ -7,6 +7,8 @@ Chat Agent decides: respond / delegate_planner / delegate_evolve.
 from __future__ import annotations
 
 import asyncio
+import sys
+import time
 from typing import Annotated, Any
 
 import typer
@@ -172,7 +174,12 @@ def chat(
 
             if action == "respond":
                 msg = decision.get("message", "")
-                console.print(f"\n[bold cyan]Chat:[/bold cyan] {msg}")
+                console.print("[bold cyan]Chat:[/bold cyan]", end=" ")
+                sys.stdout.flush()
+                for char in msg:
+                    sys.stdout.write(char)
+                    sys.stdout.flush()
+                    time.sleep(0.01)
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
