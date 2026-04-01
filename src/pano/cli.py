@@ -11,6 +11,20 @@ import sys
 import time
 from typing import Annotated, Any
 
+# Fix terminal interaction issues
+try:
+    import readline
+except ImportError:
+    pass
+
+# Set terminal encoding for proper UTF-8 handling on Windows
+if sys.platform == 'win32':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
@@ -150,7 +164,13 @@ def chat(
     config = _build_config(model)
 
     def on_tool(text: str) -> None:
-        console.print(f"[dim]{text}[/dim]")
+        # Strip ANSI escape sequences and filter unsafe control chars, preserving UTF-8 and newlines
+        import re
+        ansi_escape = re.compile(r'\x1b\[[0-9;]*m')
+        stripped = ansi_escape.sub('', text)
+        clean_text = ''.join(c for c in stripped if c.isprintable() or c in '\n\r\t')
+        if clean_text.strip():
+            console.print(f"[dim]{clean_text}[/dim]")
 
     async def _run() -> None:
         from pano.core.chat_agent import chat_agent_decide
@@ -174,12 +194,13 @@ def chat(
 
             if action == "respond":
                 msg = decision.get("message", "")
-                console.print("[bold cyan]Chat:[/bold cyan]", end=" ")
-                sys.stdout.flush()
+                # Use rich.console to ensure proper UTF-8 handling and avoid newline issues
+                console.print("[bold cyan]Chat:[/bold cyan]", style="dim", end="")
                 for char in msg:
                     sys.stdout.write(char)
                     sys.stdout.flush()
                     time.sleep(0.01)
+                console.print("")  # Ensure final newline
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
