@@ -1,19 +1,22 @@
 """Agent loop — step/Session layered architecture for task execution and dialogue.
 
-v2.98: Major hardening —
-  - tool_budget: hard limit on total tool calls per run
-  - evolution_mode: restricted tool set (no bash/web_search)
-  - pattern-based repeat detection (not just identical calls)
-  - consecutive error circuit breaker
-  - auto path rewriting for src/pano/ prefix
-  - session metrics (tool_calls_count, errors_count, elapsed_time)
-  - tool output truncation via dispatch layer
+v2.99: Cognitive self-awareness + loop-boundary hardening —
+  - read_without_edit detection: warns after N consecutive reads with no edit
+  - tool-type ratio monitoring: warns when read_file exceeds 70% of budget
+  - same-file repeat detection: blocks reading the same file >3 times
+  - similar-call detection: same tool+path with different offset counts as repeat
+  - budget milestone warnings at 50%/75%/90%
+  - final-5 edit enforcement: last 5 calls must include edit_file
+  - _read_files tracking: per-file read count in Session
+  - _tool_type_counts: per-tool-name call distribution
+  - enhanced to_result with tool_distribution and failure_reason
 """
 
 from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
@@ -32,6 +35,10 @@ from pano.genome.tools import (
 DEFAULT_TOOL_BUDGET = 40
 DEFAULT_ERROR_THRESHOLD = 5
 LLM_TIMEOUT = 120
+READ_WITHOUT_EDIT_THRESHOLD = 8
+SAME_FILE_READ_LIMIT = 3
+READ_RATIO_WARN = 0.70
+BUDGET_MILESTONES = (0.50, 0.75, 0.90)
 
 
 class StepResult(Enum):
@@ -64,6 +71,13 @@ class Session:
     errors_count: int = 0
     _start_time: float = field(default_factory=time.monotonic)
 
+    _read_files: dict[str, int] = field(default_factory=dict)
+    _tool_type_counts: Counter = field(default_factory=Counter)
+    _consecutive_reads_without_edit: int = 0
+    _has_any_edit: bool = False
+    _budget_warnings_sent: set[float] = field(default_factory=set)
+    _failure_reason: str = ""
+
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
         """Serialize session state to the standard result dict."""
         elapsed = time.monotonic() - self._start_time
@@ -76,7 +90,11 @@ class Session:
             "tool_calls_count": self.tool_calls_count,
             "errors_count": self.errors_count,
             "elapsed_seconds": round(elapsed, 1),
+            "tool_distribution": dict(self._tool_type_counts),
+            "has_edit": self._has_any_edit,
         }
+        if self._failure_reason:
+            d["failure_reason"] = self._failure_reason
         if abandoned and self.last_error:
             d["error"] = self.last_error
         return d
@@ -98,17 +116,96 @@ def _rewrite_path_arg(args: dict, evolution_mode: bool) -> dict:
     return args
 
 
+def _check_budget_milestone(session: Session, tool_budget: int) -> str | None:
+    """Return a warning message if a budget milestone is crossed."""
+    ratio = session.tool_calls_count / max(tool_budget, 1)
+    for milestone in BUDGET_MILESTONES:
+        if ratio >= milestone and milestone not in session._budget_warnings_sent:
+            session._budget_warnings_sent.add(milestone)
+            remaining = tool_budget - session.tool_calls_count
+            pct = int(milestone * 100)
+            edit_status = (
+                "你尚未执行任何 edit_file！" if not session._has_any_edit
+                else "已有 edit_file 调用。"
+            )
+            return (
+                f"[预算警告] 已使用 {pct}% 工具预算"
+                f"（剩余 {remaining} 次）。{edit_status}"
+                f"请立即执行 edit_file 修改代码，不要继续只读文件。"
+            )
+    return None
+
+
+def _check_read_without_edit(
+    session: Session, *, threshold: int = READ_WITHOUT_EDIT_THRESHOLD,
+) -> str | None:
+    """Warn if too many consecutive reads without any edit."""
+    if (
+        session.evolution_mode
+        and session._consecutive_reads_without_edit >= threshold
+        and not session._has_any_edit
+    ):
+        return (
+            f"[认知警告] 你已连续执行 {session._consecutive_reads_without_edit} 次"
+            " read_file 但从未执行 edit_file。"
+            "你已经有足够的信息了。请立即用 edit_file 修改代码。"
+            "继续只读不写将浪费全部预算。"
+        )
+    return None
+
+
+def _check_same_file_reads(
+    session: Session, path: str, *, limit: int = SAME_FILE_READ_LIMIT,
+) -> str | None:
+    """Block reading the same file too many times."""
+    count = session._read_files.get(path, 0)
+    if count >= limit:
+        return (
+            f"ERROR: 文件 '{path}' 已读取 {count} 次。"
+            "你已经有该文件的完整信息。"
+            "请直接用 edit_file 修改它，不要再读取。"
+        )
+    return None
+
+
+def _check_final_budget(session: Session, tool_budget: int) -> str | None:
+    """If only 5 calls remain and no edit yet, inject urgent warning."""
+    remaining = tool_budget - session.tool_calls_count
+    if (
+        session.evolution_mode
+        and 0 < remaining <= 5
+        and not session._has_any_edit
+    ):
+        session._failure_reason = "budget_exhausted_no_edit"
+        return (
+            f"[紧急] 仅剩 {remaining} 次工具调用且你尚未执行任何 edit_file！"
+            "你必须立即执行 edit_file 修改代码，否则本次进化将失败。"
+            "不要再读取文件。"
+        )
+    return None
+
+
 async def step(session: Session) -> StepResult:
     """Atomic operation: one LLM call -> dispatch tool_calls or return text."""
     config = session.config
-    tool_budget = config.get("agent", {}).get(
-        "tool_budget", DEFAULT_TOOL_BUDGET
-    )
-    error_threshold = config.get("agent", {}).get(
+    agent_cfg = config.get("agent", {})
+    tool_budget = agent_cfg.get("tool_budget", DEFAULT_TOOL_BUDGET)
+    error_threshold = agent_cfg.get(
         "error_threshold", DEFAULT_ERROR_THRESHOLD
+    )
+    read_wo_edit_thresh = agent_cfg.get(
+        "read_without_edit_threshold", READ_WITHOUT_EDIT_THRESHOLD
+    )
+    same_file_limit = agent_cfg.get(
+        "same_file_read_limit", SAME_FILE_READ_LIMIT
+    )
+    read_ratio_threshold = agent_cfg.get(
+        "read_ratio_warn", READ_RATIO_WARN
     )
 
     if session.tool_calls_count >= tool_budget:
+        if not session._has_any_edit:
+            session._failure_reason = "budget_exhausted_no_edit"
         session.last_response = (
             f"已达到工具调用上限 ({tool_budget})。"
             "请总结已完成的修改。"
@@ -165,30 +262,70 @@ async def step(session: Session) -> StepResult:
                 session.on_text(f"  → {fn.name}({_brief_args(args)})")
 
             session.tool_calls_count += 1
+            session._tool_type_counts[fn.name] += 1
 
-            # --- Repeat detection (exact + pattern) ---
+            # --- Track read/edit state ---
+            tool_path = args.get("path", "")
+            if fn.name == "read_file":
+                session._read_files[tool_path] = (
+                    session._read_files.get(tool_path, 0) + 1
+                )
+                session._consecutive_reads_without_edit += 1
+            elif fn.name in ("edit_file", "write_file"):
+                session._has_any_edit = True
+                session._consecutive_reads_without_edit = 0
+
+            # --- Same-file read limit (evolution mode) ---
+            if fn.name == "read_file" and session.evolution_mode:
+                block_msg = _check_same_file_reads(
+                    session, tool_path, limit=same_file_limit
+                )
+                if block_msg:
+                    session.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": block_msg,
+                    })
+                    session.errors_count += 1
+                    session._consecutive_errors += 1
+                    continue
+
+            # --- Repeat detection (exact + similar + pattern) ---
             call_sig = f"{fn.name}:{json.dumps(args, sort_keys=True)}"
+            call_sig_no_offset = (
+                f"{fn.name}:{tool_path}"
+                if fn.name == "read_file"
+                else call_sig
+            )
             session._recent_calls.append(call_sig)
-            if len(session._recent_calls) > 8:
-                session._recent_calls = session._recent_calls[-8:]
+            if len(session._recent_calls) > 10:
+                session._recent_calls = session._recent_calls[-10:]
 
             session._recent_tool_names.append(fn.name)
-            if len(session._recent_tool_names) > 8:
-                session._recent_tool_names = session._recent_tool_names[-8:]
+            if len(session._recent_tool_names) > 10:
+                session._recent_tool_names = session._recent_tool_names[-10:]
 
             is_exact_repeat = session._recent_calls.count(call_sig) >= 3
+
+            recent_same_file = sum(
+                1 for c in session._recent_calls[-8:]
+                if c.startswith(call_sig_no_offset)
+            ) if fn.name == "read_file" else 0
+            is_similar_repeat = recent_same_file >= 5
+
             is_pattern_repeat = (
                 len(session._recent_tool_names) >= 5
                 and len(set(session._recent_tool_names[-5:])) == 1
-                and session._recent_tool_names[-1] == "bash"
+                and fn.name in ("bash", "read_file")
             )
 
-            if is_exact_repeat or is_pattern_repeat:
-                reason = (
-                    "完全相同的调用已执行3次"
-                    if is_exact_repeat
-                    else f"连续5次调用 {fn.name}"
-                )
+            if is_exact_repeat or is_similar_repeat or is_pattern_repeat:
+                if is_exact_repeat:
+                    reason = "完全相同的调用已执行3次"
+                elif is_similar_repeat:
+                    reason = f"同一文件 '{tool_path}' 的近似读取已执行5次"
+                else:
+                    reason = f"连续5次调用 {fn.name}"
                 session.messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
@@ -221,6 +358,8 @@ async def step(session: Session) -> StepResult:
                 allowed_commands=allowed_commands,
                 command_timeout=command_timeout,
                 evolution_mode=session.evolution_mode,
+                budget_used=session.tool_calls_count,
+                budget_total=tool_budget,
             )
 
             is_error = result.startswith("ERROR:")
@@ -238,6 +377,7 @@ async def step(session: Session) -> StepResult:
 
             # --- Error circuit breaker ---
             if session._consecutive_errors >= error_threshold:
+                session._failure_reason = "consecutive_errors"
                 session.messages.append({
                     "role": "user",
                     "content": (
@@ -246,6 +386,41 @@ async def step(session: Session) -> StepResult:
                     ),
                 })
                 break
+
+        # --- Post-batch cognitive checks (evolution mode) ---
+        if session.evolution_mode:
+            warnings: list[str] = []
+            w = _check_budget_milestone(session, tool_budget)
+            if w:
+                warnings.append(w)
+            w = _check_read_without_edit(
+                session, threshold=read_wo_edit_thresh
+            )
+            if w:
+                warnings.append(w)
+            w = _check_final_budget(session, tool_budget)
+            if w:
+                warnings.append(w)
+
+            read_ratio = (
+                session._tool_type_counts.get("read_file", 0)
+                / max(session.tool_calls_count, 1)
+            )
+            if (
+                read_ratio > read_ratio_threshold
+                and session.tool_calls_count >= 10
+                and not session._has_any_edit
+            ):
+                warnings.append(
+                    f"[认知警告] read_file 占比 {read_ratio:.0%}，"
+                    "严重偏离正常工作流。请立即 edit_file。"
+                )
+
+            if warnings:
+                session.messages.append({
+                    "role": "user",
+                    "content": "\n".join(warnings),
+                })
 
         session.messages = compress_messages(session.messages, config)
         session.turns += 1
@@ -376,7 +551,10 @@ def _parse_evolve_trigger(text: str) -> tuple[bool, str]:
 
 
 def _inject_memory(session: Session) -> None:
-    """Inject cross-dialogue memory into the system prompt if available."""
+    """Inject cross-dialogue memory into the system prompt if available.
+
+    v2.99: Limits injected memory to ~2000 tokens to prevent context bloat.
+    """
     try:
         from pano.genome.memory import load_recent
 
@@ -388,8 +566,15 @@ def _inject_memory(session: Session) -> None:
         return
 
     memory_text = "\n\n## 跨对话记忆\n\n"
+    char_budget = 3000
+    used = 0
     for m in snippets:
-        memory_text += f"- [{m.get('source', '?')}] {m.get('content', '')}\n"
+        line = f"- [{m.get('source', '?')}] {m.get('content', '')}\n"
+        if used + len(line) > char_budget:
+            memory_text += f"... (还有 {len(snippets) - snippets.index(m)} 条记忆未显示)\n"
+            break
+        memory_text += line
+        used += len(line)
 
     if session.messages and session.messages[0]["role"] == "system":
         session.messages[0]["content"] += memory_text

@@ -314,17 +314,28 @@ async def edit_file_tool(
                 },
             )
 
-        # Level 3: failure with detailed hints
+        # Level 3: failure with detailed hints + line range suggestion
         candidates = _find_most_similar_snippets(content, search)
         if candidates:
             hint = _format_similarity_feedback(
                 candidates, len(search.splitlines()), search_text=search,
             )
+            best_line = candidates[0][0]
+            hint += (
+                f"\n\n💡 建议: read_file(path='{path}', "
+                f"offset={max(1, best_line - 5)}, "
+                f"limit={len(search_lines) + 10}) "
+                f"然后用精确内容重试 edit_file。"
+            )
         else:
-            hint = "\n未找到相似片段。请确保搜索文本完全正确。"
+            hint = (
+                "\n未找到相似片段。请确保搜索文本完全正确。"
+                f"\n💡 文件共 {len(content_lines)} 行。"
+                f"建议: read_file(path='{path}') 查看完整内容。"
+            )
         return ToolResult(
             success=False,
-            error=f"未找到匹配内容。请用 read_file 确认文件当前内容后重试。{hint}",
+            error=f"未找到匹配内容。{hint}",
         )
 
     if len(positions) > 1:

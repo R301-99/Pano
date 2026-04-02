@@ -79,6 +79,14 @@ CHAT_AGENT_SYSTEM = """\
 - `[planner-plan]` 标签 = 只是规划，**不代表已实现**
 - `[evolve]` 标签且包含"成功" = 已实际完成
 - 不要把规划当成已完成的功能向用户汇报
+
+## 进化失败诊断
+
+当进化失败时，检查 `自我认知` 部分的系统状态：
+- 如果记忆中多次出现"Coder未执行edit"→ 建议用户简化任务或拆分步骤
+- 如果失败原因是"budget_exhausted_no_edit"→ Coder 陷入了读取循环
+- 如果失败原因是"consecutive_errors"→ Coder 遇到了工具使用错误
+- 主动向用户解释失败原因并建议改进方向
 """
 
 
@@ -100,9 +108,16 @@ async def chat_agent_decide(
     resolved = settings.resolve_model(model_preset)
 
     context = build_full_context(config)
+    self_awareness = _build_self_awareness(chat_history)
 
     messages: list[dict] = [
-        {"role": "system", "content": CHAT_AGENT_SYSTEM + "\n\n" + context},
+        {
+            "role": "system",
+            "content": (
+                CHAT_AGENT_SYSTEM + "\n\n" + context
+                + "\n\n" + self_awareness
+            ),
+        },
     ]
 
     if chat_history:
@@ -193,3 +208,69 @@ def _extract_json_from_text(text: str) -> dict | None:
                     except json.JSONDecodeError:
                         break
     return None
+
+
+def _build_self_awareness(
+    chat_history: list[dict] | None = None,
+) -> str:
+    """Build a self-awareness section: system state summary for Chat Agent.
+
+    Includes: memory count, evolution stats, current session length,
+    estimated token usage. This gives Chat Agent metacognitive context.
+    """
+    parts: list[str] = ["## 自我认知（系统状态）"]
+
+    try:
+        from pano.genome.memory import load_recent
+        memories = load_recent(20)
+        evolve_ok = sum(
+            1 for m in memories
+            if m.get("source") == "evolve" and "成功" in m.get("content", "")
+        )
+        evolve_fail = sum(
+            1 for m in memories
+            if m.get("source") == "evolve" and "失败" in m.get("content", "")
+        )
+        parts.append(
+            f"- 跨对话记忆: {len(memories)} 条"
+            f"（进化成功 {evolve_ok} / 失败 {evolve_fail}）"
+        )
+    except Exception:
+        parts.append("- 跨对话记忆: 不可用")
+
+    if chat_history:
+        user_count = sum(
+            1 for m in chat_history if m.get("role") == "user"
+        )
+        parts.append(f"- 当前对话轮次: {user_count}")
+        from pano.genome.compress import estimate_tokens
+        token_est = estimate_tokens(chat_history)
+        parts.append(f"- 对话历史 token 估算: ~{token_est}")
+    else:
+        parts.append("- 当前对话: 新会话")
+
+    try:
+        from pathlib import Path
+        evo_log = (
+            Path(__file__).parent.parent.parent.parent
+            / "logs" / "evolution.jsonl"
+        )
+        if evo_log.exists():
+            lines = evo_log.read_text().strip().splitlines()
+            total = len(lines)
+            recent_fail = 0
+            for line in lines[-5:]:
+                try:
+                    entry = json.loads(line)
+                    if entry.get("reverted"):
+                        recent_fail += 1
+                except json.JSONDecodeError:
+                    pass
+            parts.append(
+                f"- 进化总代数: {total}"
+                f"（最近5代失败 {recent_fail}）"
+            )
+    except Exception:
+        pass
+
+    return "\n".join(parts)

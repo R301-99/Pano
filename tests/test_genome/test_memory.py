@@ -99,3 +99,38 @@ def test_save_dedup_allows_different(tmp_path):
         save("test", "重构进化引擎架构")
         entries = load_recent()
         assert len(entries) == 2
+
+
+def test_load_recent_source_filter(tmp_path):
+    """v2.99: load_recent supports source tag filtering."""
+    log = tmp_path / "memory.jsonl"
+    with patch("pano.genome.memory.MEMORY_LOG", log):
+        from pano.genome.memory import load_recent, save
+
+        save("evolve", "Gen1 进化成功")
+        save("chat", "用户问了个问题")
+        save("evolve", "Gen2 进化失败")
+        save("planner-plan", "规划方案A")
+
+        all_entries = load_recent(n=10)
+        assert len(all_entries) == 4
+
+        evolve_only = load_recent(n=10, source="evolve")
+        assert len(evolve_only) == 2
+        assert all(e["source"] == "evolve" for e in evolve_only)
+
+        chat_only = load_recent(n=10, source="chat")
+        assert len(chat_only) == 1
+
+
+def test_save_truncates_long_content(tmp_path):
+    """v2.99: Content is truncated to MAX_CONTENT_LENGTH."""
+    log = tmp_path / "memory.jsonl"
+    with patch("pano.genome.memory.MEMORY_LOG", log):
+        from pano.genome.memory import load_recent, save
+
+        long_content = "x" * 1000
+        save("test", long_content)
+        entries = load_recent()
+        assert len(entries) == 1
+        assert len(entries[0]["content"]) <= 500

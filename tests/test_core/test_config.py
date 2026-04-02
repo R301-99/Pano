@@ -60,3 +60,11 @@ def test_tool_budget_config():
     config = load_genome_config()
     assert config["agent"]["tool_budget"] == 40
     assert config["agent"]["error_threshold"] == 5
+
+
+def test_cognitive_guardrail_config():
+    """v2.99: Cognitive guardrail thresholds in config."""
+    config = load_genome_config()
+    assert config["agent"]["read_without_edit_threshold"] == 8
+    assert config["agent"]["same_file_read_limit"] == 3
+    assert config["agent"]["read_ratio_warn"] == 0.70

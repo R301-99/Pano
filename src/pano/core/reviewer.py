@@ -1,5 +1,7 @@
 """Reviewer — independent quality gate for evolution results.
 
+v2.99: Enhanced with Coder behavior pattern awareness.
+
 Reviewer is STRICTLY separated from Planner:
 - Reviewer does NOT plan or design solutions
 - Reviewer ONLY reviews completed work (diffs)
@@ -118,6 +120,7 @@ async def review(
             messages=messages,
             api_key=resolved["api_key"],
             api_base=resolved["api_base"],
+            timeout=120,
         )
         content = response.choices[0].message.content or ""
         return _parse_review_response(content)

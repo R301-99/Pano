@@ -55,7 +55,20 @@ async def list_dir_tool(
                 size = item.stat().st_size
                 mtime_dt = datetime.fromtimestamp(item.stat().st_mtime)
                 mtime_str = mtime_dt.strftime("%Y-%m-%d %H:%M")
-                entries.append(f"  [FILE] {item.name} ({_human_size(size)})  修改于 {mtime_str}")
+                line_info = ""
+                if item.suffix == ".py":
+                    try:
+                        line_count = len(
+                            item.read_text(encoding="utf-8").splitlines()
+                        )
+                        line_info = f" {line_count}行"
+                    except Exception:
+                        pass
+                entries.append(
+                    f"  [FILE] {item.name}"
+                    f" ({_human_size(size)}{line_info})"
+                    f"  修改于 {mtime_str}"
+                )
     except OSError as e:
         return ToolResult(success=False, error=str(e))
 

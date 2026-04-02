@@ -1,6 +1,6 @@
 """Pano CLI — Typer application with work/evolve/chat/log subcommands.
 
-v2.98: Structured progress display, --dry-run support, evolution metrics.
+v2.99: Cognitive self-awareness, loop-boundary hardening, failure diagnostics.
 """
 
 from __future__ import annotations
@@ -152,9 +152,10 @@ def chat(
 ) -> None:
     """Start interactive dialogue via Chat Agent (unified entry)."""
     console.print(Panel(
-        "[bold]Pano Chat[/bold] v2.98\n"
+        "[bold]Pano Chat[/bold] v2.99\n"
         "[dim]Chat Agent → Planner → Coder → Reviewer[/dim]\n"
-        "[dim]进化模式: bash 已禁用, 工具预算 40 次[/dim]\n"
+        "[dim]进化模式: bash 已禁用, 工具预算 40 次, "
+        "认知护栏已启用[/dim]\n"
         "[dim]quit 退出[/dim]",
         border_style="cyan",
     ))
@@ -243,7 +244,7 @@ def chat(
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({
                     "role": "assistant",
-                    "content": f"[进化完成] hint={hint}",
+                    "content": f"[进化触发] hint={hint}",
                 })
 
         _save_chat_memory(chat_history)
@@ -322,7 +323,27 @@ async def _run_evolve(
     else:
         reason = result.get("reviewer_reason", "")
         extra = f" — {reason[:60]}" if reason else ""
-        console.print(f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]\n")
+        console.print(f"[red]Gen{gen} 进化失败并已回滚{extra}[/red]")
+
+        diag = result.get("coder_diagnostics", {})
+        if diag:
+            dist = diag.get("tool_distribution", {})
+            has_edit = diag.get("has_edit", False)
+            fr = diag.get("failure_reason", "")
+            if dist:
+                dist_str = ", ".join(
+                    f"{k}={v}" for k, v in sorted(
+                        dist.items(), key=lambda x: -x[1]
+                    )
+                )
+                console.print(f"[dim]  工具分布: {dist_str}[/dim]")
+            if not has_edit:
+                console.print(
+                    "[red]  诊断: Coder 未执行任何 edit_file[/red]"
+                )
+            if fr:
+                console.print(f"[dim]  失败原因: {fr}[/dim]")
+        console.print()
 
     if result.get("dry_run"):
         console.print("[yellow]Dry-run 模式：仅生成计划，未执行[/yellow]")
@@ -436,6 +457,25 @@ def evolve(
             last = all_violations[-1]
             for v in last[:3]:
                 console.print(f"  [red]{v}[/red]")
+
+        diag = result.get("coder_diagnostics", {})
+        if diag:
+            dist = diag.get("tool_distribution", {})
+            if dist:
+                dist_str = ", ".join(
+                    f"{k}={v}" for k, v in sorted(
+                        dist.items(), key=lambda x: -x[1]
+                    )
+                )
+                console.print(f"  [dim]工具分布: {dist_str}[/dim]")
+            if not diag.get("has_edit"):
+                console.print(
+                    "  [red]诊断: Coder 未执行任何 edit_file[/red]"
+                )
+            fr = diag.get("failure_reason", "")
+            if fr:
+                console.print(f"  [dim]失败原因: {fr}[/dim]")
+
         raise typer.Exit(1)
 
 

@@ -1,4 +1,8 @@
-"""Context compression — keeps the message list within token budget."""
+"""Context compression — keeps the message list within token budget.
+
+v2.99: Aggressive compression of old read_file outputs to metadata-only,
+since Coder should already have the information. Preserves last 6 messages.
+"""
 
 from __future__ import annotations
 
@@ -194,25 +198,64 @@ def _attempt_merge_messages(group: list[dict]) -> dict:
     }
 
 
-def _trim_tool_outputs(messages: list[dict], max_chars: int = 3000) -> list[dict]:
+def _summarize_read_output(content: str) -> str:
+    """Aggressively compress old read_file output to just metadata."""
+    lines = content.splitlines()
+    if not lines:
+        return content
+    first_line = lines[0]
+    if "##" in first_line and "智能摘要" in first_line:
+        return first_line + "\n[已压缩：智能摘要内容已移除]"
+    numbered_count = sum(
+        1 for ln in lines if ln and len(ln) > 6 and ln[:6].strip().isdigit()
+    )
+    if numbered_count > 5:
+        return (
+            f"[已读取文件: {numbered_count} 行内容已压缩。"
+            "如需重新查看，请再次 read_file。]"
+        )
+    return content
+
+
+def _trim_tool_outputs(
+    messages: list[dict], max_chars: int = 3000
+) -> list[dict]:
     """Trim large tool outputs to head+tail, preserving recent ones in full.
 
-    Only trims tool messages that are NOT in the last 4 messages.
+    v2.99: Also aggressively compresses old read_file outputs to metadata-only,
+    since the Coder should already have the information it needs.
+    Only trims tool messages that are NOT in the last 6 messages.
     """
-    if len(messages) <= 4:
+    if len(messages) <= 6:
         return messages
 
     result: list[dict] = []
-    cutoff = len(messages) - 4
+    cutoff = len(messages) - 6
 
     for i, msg in enumerate(messages):
-        if (
-            i < cutoff
-            and msg.get("role") == "tool"
-            and isinstance(msg.get("content"), str)
-            and len(msg["content"]) > max_chars
-        ):
-            content = msg["content"]
+        if i >= cutoff or msg.get("role") != "tool":
+            result.append(msg)
+            continue
+
+        content = msg.get("content", "")
+        if not isinstance(content, str):
+            result.append(msg)
+            continue
+
+        is_read_output = (
+            any(
+                ln and len(ln) > 6 and ln[:6].strip().isdigit()
+                for ln in content.splitlines()[:3]
+            )
+            or "智能摘要" in content[:100]
+        )
+
+        if is_read_output and len(content) > 500:
+            result.append({
+                **msg,
+                "content": _summarize_read_output(content),
+            })
+        elif len(content) > max_chars:
             half = max_chars // 2 - 30
             trimmed = (
                 content[:half]
@@ -263,8 +306,8 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
 def _ensure_tool_pair_integrity(messages: list[dict]) -> list[dict]:
     """Ensure tool responses have their corresponding tool_call messages.
 
-    If the window starts with orphaned tool responses (no preceding
-    assistant message with tool_calls), drop them to avoid API errors.
+    v2.99: Also handles orphaned assistant messages with tool_calls
+    that have no following tool responses (drops them to avoid API errors).
     """
     if not messages:
         return messages
@@ -276,4 +319,18 @@ def _ensure_tool_pair_integrity(messages: list[dict]) -> list[dict]:
         else:
             break
 
-    return messages[first_valid:] if first_valid > 0 else messages
+    result = messages[first_valid:] if first_valid > 0 else list(messages)
+
+    if result and result[-1].get("tool_calls"):
+        expected_ids = {
+            tc.get("id") or tc.get("tool_call_id", "")
+            for tc in result[-1].get("tool_calls", [])
+        }
+        following_tool_ids = set()
+        for msg in result:
+            if msg.get("role") == "tool":
+                following_tool_ids.add(msg.get("tool_call_id", ""))
+        if expected_ids and not expected_ids.intersection(following_tool_ids):
+            result = result[:-1]
+
+    return result

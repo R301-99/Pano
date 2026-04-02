@@ -1,8 +1,9 @@
 """Tool schemas (OpenAI format) and dispatch router.
 
-v2.98: Tool sets are now mode-aware. Evolution mode uses a restricted
-set (read_file, edit_file, write_file, list_dir) — no bash, no web_search.
-This eliminates the root cause of Coder dead-loops (find/cat/python spam).
+v2.99: Enhanced tool dispatch —
+  - Mode-aware tool sets (evolution: file-ops only)
+  - Budget hint appended to successful tool outputs
+  - Truncation for large outputs
 """
 
 from __future__ import annotations
@@ -41,7 +42,10 @@ _SCHEMA_READ_FILE: dict = {
     "type": "function",
     "function": {
         "name": "read_file",
-        "description": "读取文件内容（带行号）。大文件用 offset/limit 分段读取。",
+        "description": (
+            "读取文件内容（带行号）。大文件(>500行)会自动返回函数索引+前80行。"
+            "同一文件最多读3次。每次read后应立即edit，不要反复读取。"
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -93,6 +97,7 @@ _SCHEMA_EDIT_FILE: dict = {
         "description": (
             "SEARCH/REPLACE 精准编辑。search 必须与文件内容完全匹配（含缩进）。"
             "search 为空则在文件末尾追加。多处匹配会拒绝，需提供更多上下文。"
+            "这是你最重要的工具——预算的大部分应该用在这里。"
         ),
         "parameters": {
             "type": "object",
@@ -181,6 +186,13 @@ _EVOLUTION_TOOL_NAMES = frozenset(
 )
 
 
+def _file_exists_in_workspace(path: str, workspace: str) -> bool:
+    """Check if a file already exists in the workspace."""
+    from pathlib import Path
+    target = (Path(workspace) / path).resolve()
+    return target.exists()
+
+
 def _truncate_output(text: str) -> str:
     """Hard-cap tool output to prevent context explosion."""
     if len(text) <= MAX_TOOL_OUTPUT_CHARS:
@@ -202,11 +214,14 @@ async def dispatch_tool(
     allowed_commands: list[str],
     command_timeout: int = 30,
     evolution_mode: bool = False,
+    budget_used: int = 0,
+    budget_total: int = 0,
 ) -> str:
     """Route a tool call to its implementation. Returns output string.
 
     In evolution_mode, only file-operation tools are allowed.
     Bash and web_search calls are rejected with a clear error.
+    budget_used/budget_total: if >0, appends a budget hint to output.
     """
     if evolution_mode and name not in _EVOLUTION_TOOL_NAMES:
         return (
@@ -214,6 +229,16 @@ async def dispatch_tool(
             f"可用工具: {', '.join(sorted(_EVOLUTION_TOOL_NAMES))}。"
             "请直接使用 read_file → edit_file 修改代码。"
         )
+
+    if evolution_mode and name == "write_file":
+        write_path = args.get("path", "")
+        if write_path.endswith(".py") and not _file_exists_in_workspace(
+            write_path, workspace
+        ):
+            return (
+                f"ERROR: 进化模式下不允许创建新的 .py 文件 ({write_path})。"
+                "请使用 edit_file 修改现有文件。"
+            )
 
     if name == "bash":
         result = await bash_tool(
@@ -256,5 +281,9 @@ async def dispatch_tool(
         return f"未知工具: {name}"
 
     if result.success:
-        return _truncate_output(result.output)
+        output = _truncate_output(result.output)
+        if evolution_mode and budget_total > 0:
+            remaining = budget_total - budget_used
+            output += f"\n[预算: {budget_used}/{budget_total}, 剩余 {remaining}]"
+        return output
     return f"ERROR: {result.error}"

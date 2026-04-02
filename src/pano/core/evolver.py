@@ -2,8 +2,10 @@
 
 Pipeline: Planner → Coder → pytest → Reviewer → commit/revert
 
-v2.98: Structured progress callbacks, evolution_mode enforcement,
-Coder contract injection, tool budget awareness.
+v2.99: Enhanced diagnostics —
+  - Structured failure_reason in results (dead_loop/no_edit/test_fail/etc.)
+  - Coder behavior analysis (tool_distribution, has_edit)
+  - Failure diagnosis for Chat Agent post-mortem
 """
 
 from __future__ import annotations
@@ -139,8 +141,31 @@ async def evolve(
             f"tools={result.get('tool_calls_count', '?')}"
             f" errors={result.get('errors_count', '?')}"
             f" time={result.get('elapsed_seconds', '?')}s"
+            f" edits={'✓' if result.get('has_edit') else '✗'}"
         )
         _emit(on_text, "coder", f"完成 ({coder_stats})")
+
+        coder_failure = result.get("failure_reason", "")
+        if coder_failure:
+            _emit(on_text, "coder", f"异常: {coder_failure}")
+
+        if not result.get("has_edit") and fix_attempt == 1:
+            _emit(
+                on_text, "coder",
+                "警告: Coder 未执行任何 edit_file，可能陷入读取循环",
+            )
+            _emit(on_text, "coder", "跳过重试，直接标记失败")
+            revert(snapshot_ref)
+            record = _make_fail_record(
+                generation, 1, [["Coder 未执行 edit_file"]], hint,
+                coder_result=result,
+            )
+            _append_log(record)
+            _save_memory_on_evolve(
+                generation, success=False, hint=hint,
+                coder_diagnostics=result,
+            )
+            return {"success": False, "generation": generation, **record}
 
         _emit(on_text, "pytest", "验证中...")
         passed, violations = check_quick(snapshot_ref)
@@ -155,7 +180,8 @@ async def evolve(
     if not pytest_passed:
         revert(snapshot_ref)
         record = _make_fail_record(
-            generation, max_fix_attempts, all_violations, hint
+            generation, max_fix_attempts, all_violations, hint,
+            coder_result=result,
         )
         _append_log(record)
         _save_memory_on_evolve(generation, success=False, hint=hint)
@@ -185,6 +211,13 @@ async def evolve(
                 "test_passed": True,
                 "reverted": True,
                 "hint": hint,
+                "coder_diagnostics": {
+                    "tool_distribution": result.get(
+                        "tool_distribution", {}
+                    ),
+                    "has_edit": result.get("has_edit", False),
+                    "failure_reason": review_info.get("reason", ""),
+                },
             }
             _append_log(record)
             _save_memory_on_evolve(generation, success=False, hint=hint)
@@ -264,10 +297,18 @@ async def _run_reviewer(
     ]
     if not substantive:
         _emit(on_text, "reviewer", "无实质性代码修改，自动 reject")
+        reason = "Coder 未产生任何实质性文件修改"
+        if agent_reasoning:
+            fr = ""
+            if "budget_exhausted" in agent_reasoning:
+                fr = "（预算耗尽，可能陷入读取循环）"
+            elif "no_edit" in str(agent_reasoning):
+                fr = "（未执行 edit_file）"
+            reason += fr
         return {
             "accepted": False,
             "verdict": "reject",
-            "reason": "Coder 未产生任何实质性文件修改",
+            "reason": reason,
         }
 
     review_result = await review(
@@ -384,10 +425,10 @@ def _next_generation() -> int:
 
 
 def _read_genome_source() -> str:
-    """Build a concise project map instead of dumping all source code.
+    """Build a concise project map with function signatures for each file.
 
-    v2.97: replaced full source dump with directory tree + file summaries.
-    Coder uses read_file to access specific files as needed.
+    v2.99: Added function/class signature index per file so Planner and Coder
+    can locate targets precisely without reading entire files.
     """
     parts: list[str] = []
     parts.append("## 项目目录 (src/pano/)\n")
@@ -401,10 +442,25 @@ def _read_genome_source() -> str:
         first_doc = ""
         for line in lines:
             stripped = line.strip().strip('"').strip("'")
-            if stripped and not stripped.startswith(("#", "from", "import", "__")):
+            if stripped and not stripped.startswith(
+                ("#", "from", "import", "__")
+            ):
                 first_doc = stripped[:60]
                 break
-        parts.append(f"- `{rel}` ({len(lines)} lines) — {first_doc}")
+
+        sigs: list[str] = []
+        for i, line in enumerate(lines, 1):
+            s = line.lstrip()
+            if s.startswith(("def ", "async def ", "class ")):
+                indent = len(line) - len(s)
+                prefix = "  " * (indent // 4)
+                sig = s.split(":", 1)[0].rstrip()
+                sigs.append(f"    L{i} {prefix}{sig}")
+
+        sig_str = "\n".join(sigs[:15]) if sigs else "    (无定义)"
+        parts.append(
+            f"- `{rel}` ({len(lines)} lines) — {first_doc}\n{sig_str}"
+        )
 
     toml_path = GENOME_DIR / "config.toml"
     if toml_path.exists():
@@ -449,8 +505,10 @@ def _make_fail_record(
     attempts: int,
     all_violations: list[list[str]],
     hint: str,
+    *,
+    coder_result: dict | None = None,
 ) -> dict:
-    return {
+    record: dict = {
         "timestamp": _now_iso(),
         "generation": generation,
         "attempts": attempts,
@@ -459,6 +517,15 @@ def _make_fail_record(
         "reverted": True,
         "hint": hint,
     }
+    if coder_result:
+        record["coder_diagnostics"] = {
+            "tool_distribution": coder_result.get("tool_distribution", {}),
+            "has_edit": coder_result.get("has_edit", False),
+            "failure_reason": coder_result.get("failure_reason", ""),
+            "tool_calls_count": coder_result.get("tool_calls_count", 0),
+            "errors_count": coder_result.get("errors_count", 0),
+        }
+    return record
 
 
 def _save_planner_memory(generation: int, plan: str) -> None:
@@ -482,6 +549,7 @@ def _save_memory_on_evolve(
     diff: str = "",
     hint: str = "",
     reviewer_reason: str = "",
+    coder_diagnostics: dict | None = None,
 ) -> None:
     """Save evolution result to cross-dialogue memory."""
     try:
@@ -500,6 +568,13 @@ def _save_memory_on_evolve(
             parts = [f"Gen{generation} 进化失败并回滚"]
             if hint:
                 parts.append(f"目标: {hint[:80]}")
+            if coder_diagnostics:
+                fr = coder_diagnostics.get("failure_reason", "")
+                has_edit = coder_diagnostics.get("has_edit", False)
+                if fr:
+                    parts.append(f"原因: {fr}")
+                if not has_edit:
+                    parts.append("Coder未执行edit")
             save("evolve", " | ".join(parts))
     except Exception:
         pass

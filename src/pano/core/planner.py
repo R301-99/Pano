@@ -1,13 +1,14 @@
 """Planner — the technical architect that designs solutions and invokes Coder.
 
+v2.99: Enhanced plan format with file line counts, function signatures,
+and budget allocation guidance. Coder contract includes cognitive guardrails.
+
 Planner is the ONLY agent that can invoke Coder. It:
 1. Receives task description from Chat Agent (with context)
-2. Designs a focused technical plan (not overly specific implementation)
+2. Designs a focused technical plan with precise file/function targets
 3. Prepares a clean, minimal context for Coder
-4. Invokes Coder with precise instructions
+4. Invokes Coder with precise instructions + execution contract
 5. Returns Coder's result to the caller
-
-For evolution: Planner also does self-reflection based on evolution history.
 """
 
 from __future__ import annotations
@@ -21,44 +22,42 @@ from pano.core.context import build_full_context
 PLANNER_SYSTEM = """\
 # 你是 Planner — Pano 的技术架构师
 
-你为 Coder 设计精确的执行计划。
+你为 Coder 设计精确的执行计划。Coder 的工具预算只有 40 次，
+其中 read_file 不应超过 10 次，其余应全部用于 edit_file。
 
-## Coder 的能力（v2.98）
+## Coder 的能力（v2.99）
 
 可用工具: read_file, edit_file, write_file, list_dir
 禁用工具: bash, web_search（进化模式下完全不可用）
 工具预算: 40 次调用（超出自动终止）
 workspace: src/pano/（所有路径相对于此目录）
 
-## 路径示例
-
-- `cli.py` — CLI 入口
-- `config.py` — 配置管理
-- `core/evolver.py` — 进化引擎
-- `core/chat_agent.py` — Chat Agent
-- `core/planner.py` — 你自己
-- `core/reviewer.py` — Reviewer
-- `genome/agent.py` — agent 循环
-- `genome/tools.py` — 工具定义与分发
-- `genome/compress.py` — 上下文压缩
-- `genome/prompts.py` — 系统提示词
-- `genome/memory.py` — 跨对话记忆
-- `genome/config.toml` — 运行参数
+**关键限制：**
+- 同一文件最多读取 3 次，超过会被拦截
+- 连续 8 次 read_file 无 edit_file 会触发强制警告
+- read_file 占比超过 70% 会触发认知警告
+- 大文件（>500行）首次读取会返回函数索引，需用 offset/limit 精确读取
 
 ## 输出格式（严格遵守）
 
 ### 任务理解
 [一句话概括]
 
-### 步骤
-1. `read_file(path='xxx.py')` — 读取 [文件名]，定位 [函数名/类名]
-2. `edit_file(path='xxx.py', search='...', replace='...')` — [做什么]
+### 需要修改的文件
+- `xxx.py` (N行) — 修改 `函数名`: [做什么]
+- `yyy.py` (M行) — 修改 `类名.方法名`: [做什么]
+
+### 执行步骤（预算分配：探索≤5次, 修改≤25次）
+1. `read_file(path='xxx.py', offset=起始行, limit=行数)` — 定位 `函数名`
+2. `edit_file(path='xxx.py', search='精确匹配内容', replace='替换内容')` — [做什么]
+3. ...
 
 ### 注意
-- Coder 不能运行 bash/python/pytest/find/cat，不要在步骤中包含这些
+- Coder 不能运行 bash/python/pytest/find/cat
 - 不要用 src/pano/ 前缀，直接用相对路径
-- 步骤要精确到具体函数和修改内容
-- 控制步骤数量，Coder 工具预算有限
+- 每个 read_file 后必须紧跟 edit_file
+- 给出具体的函数名和大致行号范围
+- 如果文件超过 500 行，必须指定 offset 和 limit
 """
 
 
@@ -103,6 +102,7 @@ async def plan_task(
             messages=messages,
             api_key=resolved["api_key"],
             api_base=resolved["api_base"],
+            timeout=120,
         )
         content = response.choices[0].message.content or ""
         return content.strip() if content.strip() else task
@@ -120,7 +120,25 @@ _CODER_CONTRACT = """\
 workspace: src/pano/（所有路径相对于此目录）
 路径示例: cli.py, genome/agent.py, core/evolver.py
 错误路径: src/pano/cli.py（不要加前缀，系统会自动修正但请避免）
-工具预算: 40 次调用（超出后自动终止）
+
+## 预算（40 次工具调用，严格执行）
+
+| 阶段 | 预算 | 说明 |
+|------|------|------|
+| 探索 | ≤5 次 | read_file 了解目标文件结构 |
+| 修改 | ≤25 次 | edit_file 执行代码修改 |
+| 验证 | ≤5 次 | read_file 确认修改正确 |
+| 余量 | ≤5 次 | 处理匹配失败重试 |
+
+## 系统护栏（自动执行，无法绕过）
+
+- 同一文件读取超过 3 次 → 拦截
+- 连续 8 次 read_file 无 edit_file → 强制警告
+- read_file 占比超过 70% → 认知警告
+- 50%/75%/90% 预算时 → 里程碑警告
+- 剩余 5 次且无 edit_file → 紧急警告
+
+**如果你在前 20 次调用中没有执行任何 edit_file，本次进化必定失败。**
 """
 
 

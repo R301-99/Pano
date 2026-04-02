@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pano.genome.compress import (
+    _summarize_read_output,
     _trim_tool_outputs,
     compress_messages,
     estimate_tokens,
@@ -66,7 +67,43 @@ def test_trim_tool_outputs_trims_old():
         {"role": "user", "content": "c"},
         {"role": "user", "content": "d"},
         {"role": "user", "content": "e"},
+        {"role": "user", "content": "f"},
+        {"role": "user", "content": "g"},
     ]
     result = _trim_tool_outputs(msgs, max_chars=100)
     assert len(result[0]["content"]) < 5000
     assert "截断" in result[0]["content"]
+
+
+def test_summarize_read_output_numbered():
+    """v2.99: Numbered read_file output is compressed to metadata."""
+    content = "\n".join(f"     {i}|line content {i}" for i in range(1, 50))
+    summary = _summarize_read_output(content)
+    assert "已读取文件" in summary or "已压缩" in summary
+    assert len(summary) < len(content)
+
+
+def test_summarize_read_output_short():
+    """v2.99: Short content is not summarized."""
+    content = "     1|hello\n     2|world"
+    summary = _summarize_read_output(content)
+    assert summary == content
+
+
+def test_trim_compresses_old_read_outputs():
+    """v2.99: Old read_file outputs are aggressively compressed."""
+    read_output = "\n".join(
+        f"     {i}|def func_{i}(): pass" for i in range(1, 100)
+    )
+    msgs = [
+        {"role": "tool", "content": read_output},
+        {"role": "user", "content": "a"},
+        {"role": "user", "content": "b"},
+        {"role": "user", "content": "c"},
+        {"role": "user", "content": "d"},
+        {"role": "user", "content": "e"},
+        {"role": "user", "content": "f"},
+        {"role": "user", "content": "g"},
+    ]
+    result = _trim_tool_outputs(msgs)
+    assert len(result[0]["content"]) < len(read_output)

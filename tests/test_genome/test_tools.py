@@ -212,7 +212,7 @@ class TestListDir:
 
 
 class TestToolSchemas:
-    """v2.98: Evolution tool set and dispatch restrictions."""
+    """v2.99: Evolution tool set, dispatch restrictions, budget hints."""
 
     def test_evolution_schemas_no_bash(self):
         names = {s["function"]["name"] for s in EVOLUTION_TOOL_SCHEMAS}
@@ -254,6 +254,47 @@ class TestToolSchemas:
         )
         assert "hello" in result
 
+    async def test_dispatch_budget_hint_in_evolution(self, tmp_workspace):
+        """v2.99: Budget hint appended in evolution mode."""
+        (tmp_workspace / "test.py").write_text("hello\n")
+        result = await dispatch_tool(
+            "read_file",
+            {"path": "test.py"},
+            workspace=str(tmp_workspace),
+            allowed_commands=[],
+            evolution_mode=True,
+            budget_used=10,
+            budget_total=40,
+        )
+        assert "预算" in result
+        assert "10/40" in result
+
+    async def test_dispatch_blocks_new_py_in_evolution(self, tmp_workspace):
+        """v2.99: Creating new .py files blocked in evolution mode."""
+        result = await dispatch_tool(
+            "write_file",
+            {"path": "brand_new.py", "content": "print('hi')"},
+            workspace=str(tmp_workspace),
+            allowed_commands=[],
+            evolution_mode=True,
+        )
+        assert "ERROR" in result
+        assert "创建新" in result
+
+    async def test_dispatch_allows_overwrite_py_in_evolution(
+        self, tmp_workspace
+    ):
+        """v2.99: Overwriting existing .py files is allowed."""
+        (tmp_workspace / "existing.py").write_text("old\n")
+        result = await dispatch_tool(
+            "write_file",
+            {"path": "existing.py", "content": "new\n"},
+            workspace=str(tmp_workspace),
+            allowed_commands=[],
+            evolution_mode=True,
+        )
+        assert "ERROR" not in result
+
     def test_truncate_output_short(self):
         assert _truncate_output("short") == "short"
 
@@ -262,3 +303,37 @@ class TestToolSchemas:
         truncated = _truncate_output(long_text)
         assert len(truncated) < len(long_text)
         assert "截断" in truncated
+
+
+class TestReadFileSmart:
+    """v2.99: Smart truncation for large files."""
+
+    async def test_large_file_returns_index(self, tmp_workspace):
+        f = tmp_workspace / "big.py"
+        lines = ["# header\n"]
+        for i in range(600):
+            lines.append(f"def func_{i}():\n    pass\n\n")
+        f.write_text("".join(lines))
+        r = await read_file_tool("big.py", workspace=str(tmp_workspace))
+        assert r.success
+        assert "函数/类索引" in r.output
+        assert r.metadata.get("has_index") is True
+
+    async def test_small_file_returns_full(self, tmp_workspace):
+        f = tmp_workspace / "small.py"
+        f.write_text("def foo():\n    return 1\n")
+        r = await read_file_tool("small.py", workspace=str(tmp_workspace))
+        assert r.success
+        assert "foo" in r.output
+        assert r.metadata.get("has_index") is not True
+
+    async def test_explicit_offset_bypasses_truncation(self, tmp_workspace):
+        f = tmp_workspace / "big.py"
+        lines = [f"line{i}\n" for i in range(600)]
+        f.write_text("".join(lines))
+        r = await read_file_tool(
+            "big.py", workspace=str(tmp_workspace), offset=100, limit=10,
+        )
+        assert r.success
+        assert "line99" in r.output
+        assert "函数/类索引" not in r.output
