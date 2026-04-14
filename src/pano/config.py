@@ -14,6 +14,12 @@ from typing import Any
 
 from pydantic_settings import BaseSettings
 
+try:
+    import truststore
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
 MODEL_PRESETS: dict[str, dict[str, str]] = {
     "qwen-flash": {
         "model": "dashscope/qwen3.5-flash",

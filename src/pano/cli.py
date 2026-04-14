@@ -7,6 +7,12 @@ import sys
 from typing import Annotated, Any
 
 try:
+    import truststore
+    truststore.inject_into_ssl()
+except ImportError:
+    pass
+
+try:
     import readline  # noqa: F401 — enables arrow-key editing in input()
 except ImportError:
     pass
