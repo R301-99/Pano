@@ -55,7 +55,7 @@ SYSTEM_PROMPT = """\
 _EVOLUTION_SYSTEM_TEMPLATE = """\
 # Pano Coder — 自我进化执行器
 
-你只有 4 个工具：`read_file`、`edit_file`、`write_file`、`list_dir`。
+你有 5 个工具：`read_file`、`edit_file`、`write_file`、`list_dir`、`search_in_file`。
 bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 ## 核心纪律（最重要！）
@@ -79,14 +79,19 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 **如果你在前 {half_budget} 次调用中没有执行任何 edit_file，本次进化必定失败。**
 
+如果你在积极修改代码（有 edit_file），系统会在 75% 预算时自动扩展 +20 次。
+
 ## 工作流
 
-1. `read_file` 读取目标文件 → 看到真实代码
-2. 从 read_file 返回的内容中复制要修改的片段作为 search
-3. `edit_file` 用复制的精确内容作为 search，写入替换后的 replace
-4. 如果 edit_file 失败 → 重新 `read_file` 确认 → 用新内容重试
-5. 下一个文件重复 1-4
-6. 完成后输出总结
+1. `search_in_file(path, '关键词')` 快速定位目标代码行号
+2. `read_file(path, offset=行号, limit=行数)` 精读目标区域
+3. 从返回内容中复制要修改的片段作为 search
+4. `edit_file` 执行修改（.py 文件自动语法校验，SyntaxError 自动回滚）
+5. 如果 edit_file 失败 → 重新 `read_file` 确认 → 重试
+6. 下一个文件重复 1-5
+7. 完成后输出总结
+
+**search_in_file 比 read_file 更节省预算，优先使用。**
 
 ## 路径规则（workspace = src/pano/）
 

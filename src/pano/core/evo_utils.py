@@ -40,17 +40,34 @@ def next_generation() -> int:
         return len(lines) + 1
 
 
-def read_genome_source() -> str:
-    """Build a concise project map with function signatures for each file."""
+def _extract_focus_files(plan: str) -> set[str]:
+    """Extract file paths mentioned in a Planner's plan text."""
+    import re
+    matches = re.findall(r"`?([a-zA-Z_/]+\.py)`?", plan)
+    normalized: set[str] = set()
+    for m in matches:
+        for prefix in ("src/pano/", "pano/"):
+            if m.startswith(prefix):
+                m = m[len(prefix):]
+        normalized.add(m)
+    return normalized
+
+
+def read_genome_source(focus_files: set[str] | None = None) -> str:
+    """Build a project map. Focused files get full source or extended index."""
+    INLINE_THRESHOLD = 200
+
     parts: list[str] = []
     parts.append("## 项目目录 (src/pano/)\n")
 
     for path in sorted(SRC_DIR.rglob("*.py")):
         if "__pycache__" in str(path):
             continue
-        rel = path.relative_to(SRC_DIR)
+        rel = str(path.relative_to(SRC_DIR))
         content = path.read_text(encoding="utf-8")
         lines = content.splitlines()
+
+        is_focus = focus_files and rel in focus_files
         first_doc = ""
         for line in lines:
             stripped = line.strip().strip('"').strip("'")
@@ -60,19 +77,28 @@ def read_genome_source() -> str:
                 first_doc = stripped[:60]
                 break
 
-        sigs: list[str] = []
-        for i, line in enumerate(lines, 1):
-            s = line.lstrip()
-            if s.startswith(("def ", "async def ", "class ")):
-                indent = len(line) - len(s)
-                prefix = "  " * (indent // 4)
-                sig = s.split(":", 1)[0].rstrip()
-                sigs.append(f"    L{i} {prefix}{sig}")
-
-        sig_str = "\n".join(sigs[:15]) if sigs else "    (无定义)"
-        parts.append(
-            f"- `{rel}` ({len(lines)} lines) — {first_doc}\n{sig_str}"
-        )
+        if is_focus and len(lines) <= INLINE_THRESHOLD:
+            numbered = "\n".join(
+                f"{i + 1:4d}|{ln}" for i, ln in enumerate(lines)
+            )
+            parts.append(
+                f"### `{rel}` ({len(lines)}L) — **目标文件**\n"
+                f"```python\n{numbered}\n```"
+            )
+        else:
+            sigs: list[str] = []
+            for i, line in enumerate(lines, 1):
+                s = line.lstrip()
+                if s.startswith(("def ", "async def ", "class ")):
+                    indent = len(line) - len(s)
+                    prefix = "  " * (indent // 4)
+                    sig = s.split(":", 1)[0].rstrip()
+                    sigs.append(f"    L{i} {prefix}{sig}")
+            sig_str = "\n".join(sigs[:15]) if sigs else "    (无定义)"
+            label = " — **目标文件**" if is_focus else ""
+            parts.append(
+                f"- `{rel}` ({len(lines)}L){label} — {first_doc}\n{sig_str}"
+            )
 
     toml_path = GENOME_DIR / "config.toml"
     if toml_path.exists():
@@ -107,8 +133,16 @@ def build_evolution_messages(
     task_plan: str = "",
     config: dict | None = None,
 ) -> tuple[str, str]:
-    """Build (system_prompt, user_task) for Coder in evolution mode."""
+    """Build (system_prompt, user_task) for Coder in evolution mode.
+
+    If task_plan mentions specific files, rebuilds genome_source with focus.
+    """
     system = load_evolution_prompt(config)
+
+    if task_plan:
+        focus = _extract_focus_files(task_plan)
+        if focus:
+            genome_source = read_genome_source(focus_files=focus)
 
     sections: list[str] = []
     sections.append(genome_source)

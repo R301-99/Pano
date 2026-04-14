@@ -12,6 +12,7 @@ from pano.genome.tool_impl.bash import bash_tool
 from pano.genome.tool_impl.edit_file import edit_file_tool
 from pano.genome.tool_impl.list_dir import list_dir_tool
 from pano.genome.tool_impl.read_file import read_file_tool
+from pano.genome.tool_impl.search_in_file import search_in_file_tool
 from pano.genome.tool_impl.web_search import web_search_tool
 from pano.genome.tool_impl.write_file import write_file_tool
 
@@ -43,8 +44,8 @@ _SCHEMA_READ_FILE: dict = {
     "function": {
         "name": "read_file",
         "description": (
-            "读取文件内容（带行号）。大文件(>500行)会自动返回函数索引+前80行。"
-            "同一文件最多读3次。每次read后应立即edit，不要反复读取。"
+            "读取文件内容（带行号）。大文件(>300行)自动返回函数索引+前80行。"
+            "同一文件最多读5次。优先用 search_in_file 定位后再精确 read。"
         ),
         "parameters": {
             "type": "object",
@@ -165,6 +166,32 @@ _SCHEMA_WEB_SEARCH: dict = {
     },
 }
 
+_SCHEMA_SEARCH_IN_FILE: dict = {
+    "type": "function",
+    "function": {
+        "name": "search_in_file",
+        "description": (
+            "在文件中搜索关键词或正则，返回匹配行的行号和内容。"
+            "比反复 read_file 不同 offset 更高效。"
+            "用于快速定位代码位置，然后用 read_file(offset=行号) 精读。"
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "文件路径（相对于 workspace）",
+                },
+                "pattern": {
+                    "type": "string",
+                    "description": "搜索关键词或正则表达式",
+                },
+            },
+            "required": ["path", "pattern"],
+        },
+    },
+}
+
 TOOL_SCHEMAS: list[dict] = [
     _SCHEMA_BASH,
     _SCHEMA_READ_FILE,
@@ -172,6 +199,7 @@ TOOL_SCHEMAS: list[dict] = [
     _SCHEMA_EDIT_FILE,
     _SCHEMA_LIST_DIR,
     _SCHEMA_WEB_SEARCH,
+    _SCHEMA_SEARCH_IN_FILE,
 ]
 
 EVOLUTION_TOOL_SCHEMAS: list[dict] = [
@@ -179,6 +207,7 @@ EVOLUTION_TOOL_SCHEMAS: list[dict] = [
     _SCHEMA_EDIT_FILE,
     _SCHEMA_WRITE_FILE,
     _SCHEMA_LIST_DIR,
+    _SCHEMA_SEARCH_IN_FILE,
 ]
 
 _EVOLUTION_TOOL_NAMES = frozenset(
@@ -270,6 +299,12 @@ async def dispatch_tool(
     elif name == "list_dir":
         result = await list_dir_tool(
             args.get("path", "."),
+            workspace=workspace,
+        )
+    elif name == "search_in_file":
+        result = await search_in_file_tool(
+            args.get("path", ""),
+            args.get("pattern", ""),
             workspace=workspace,
         )
     elif name == "web_search":

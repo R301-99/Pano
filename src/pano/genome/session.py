@@ -49,6 +49,7 @@ class Session:
     _consecutive_reads_without_edit: int = 0
     _has_any_edit: bool = False
     _budget_warnings_sent: set[float] = field(default_factory=set)
+    _budget_extended: bool = False
     _failure_reason: str = ""
 
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:

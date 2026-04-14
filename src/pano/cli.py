@@ -37,36 +37,6 @@ app = typer.Typer(
 )
 console = Console()
 
-_PHASE_STYLES: dict[str, tuple[str, str]] = {
-    "planner": ("yellow", "📋"),
-    "plan-review": ("magenta", "🔍"),
-    "coder": ("blue", "⚡"),
-    "pytest": ("cyan", "🧪"),
-    "reviewer": ("green", "📝"),
-    "selfcheck": ("cyan", "✅"),
-    "commit": ("green", "💾"),
-    "tweak": ("yellow", "🔧"),
-}
-
-
-def _format_emit(text: str) -> None:
-    """Pretty-print structured emit callbacks from the evolution pipeline."""
-    import re
-    ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
-    stripped = ansi_escape.sub("", text).strip()
-    if not stripped:
-        return
-
-    m = re.match(r"\s*\[(\w[\w-]*)\]\s*(.*)", stripped)
-    if m:
-        phase, detail = m.group(1), m.group(2)
-        style, icon = _PHASE_STYLES.get(phase, ("dim", "·"))
-        console.print(f"   {icon} [{style}]{detail}[/{style}]")
-    elif stripped.startswith("→"):
-        console.print(f"  [dim]{stripped}[/dim]")
-    else:
-        console.print(f"   [dim]{stripped[:200]}[/dim]")
-
 
 def _version_callback(value: bool) -> None:
     if value:
@@ -206,7 +176,20 @@ def chat(
     ))
 
     def on_tool(text: str) -> None:
-        _format_emit(text)
+        import re
+        ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
+        stripped = ansi_escape.sub("", text)
+        clean = "".join(
+            c for c in stripped if c.isprintable() or c in "\n\r\t"
+        )
+        if not clean.strip():
+            return
+        if clean.strip().startswith("[") and "]" in clean:
+            console.print(f"[dim]{clean}[/dim]")
+        elif clean.strip().startswith("→"):
+            console.print(f"[dim]{clean}[/dim]")
+        else:
+            console.print(f"[dim]{clean[:200]}[/dim]")
 
     _quit_words = {"quit", "exit", "bye", "退出", "再见", "q"}
 
@@ -225,41 +208,20 @@ def chat(
             if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            streamed = False
-
-            def on_stream(char: str) -> None:
-                nonlocal streamed
-                if not streamed:
-                    sys.stdout.write("\r\033[K")
-                    sys.stdout.write("\nSage: ")
-                    streamed = True
-                sys.stdout.write(char)
-                sys.stdout.flush()
-
-            sys.stdout.write("  思考中...")
-            sys.stdout.flush()
-
-            decision = await chat_agent_decide(
-                user_msg, config=config, chat_history=chat_history,
-                on_stream=on_stream,
-            )
+            with console.status("[dim]思考中...[/dim]", spinner="dots"):
+                decision = await chat_agent_decide(
+                    user_msg, config=config, chat_history=chat_history,
+                )
 
             action = decision.get("action", "respond")
 
             if action == "respond":
                 msg = decision.get("message", "")
-                if streamed:
-                    sys.stdout.write("\n")
-                    sys.stdout.flush()
-                else:
-                    sys.stdout.write("\r\033[K")
-                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
+                console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
             elif action == "delegate_planner":
-                if not streamed:
-                    sys.stdout.write("\r\033[K")
                 task_desc = decision.get("task", user_msg)
                 ctx = decision.get("context", "")
                 console.print(
@@ -283,8 +245,6 @@ def chat(
                 })
 
             elif action == "delegate_evolve":
-                if not streamed:
-                    sys.stdout.write("\r\033[K")
                 hint = decision.get("hint", "")
                 if len(hint) > 80:
                     hint = hint[:80]
@@ -477,7 +437,7 @@ def evolve(
     console.print()
 
     def on_text(text: str) -> None:
-        _format_emit(text)
+        console.print(text)
 
     config = _build_config(model)
 

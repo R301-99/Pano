@@ -96,14 +96,10 @@ async def chat_agent_decide(
     *,
     config: dict[str, Any],
     chat_history: list[dict] | None = None,
-    on_stream: Any = None,
 ) -> dict[str, Any]:
     """Let Chat Agent understand intent and decide action.
 
     Returns a dict with "action" key: "respond" / "delegate_planner" / "delegate_evolve".
-
-    If on_stream is provided and action is "respond", streams content chunks
-    via on_stream(chunk: str) as they arrive from the LLM.
     """
     from pano.config import PanoSettings
 
@@ -142,13 +138,7 @@ async def chat_agent_decide(
 
     messages.append({"role": "user", "content": user_message})
 
-    use_stream = on_stream is not None
-
     try:
-        if use_stream:
-            return await _stream_completion(
-                resolved, messages, user_message, on_stream,
-            )
         response = await litellm.acompletion(
             model=resolved["model"],
             messages=messages,
@@ -162,42 +152,6 @@ async def chat_agent_decide(
             "action": "respond",
             "message": f"(Chat Agent 调用失败: {e})",
         }
-
-
-async def _stream_completion(
-    resolved: dict,
-    messages: list[dict],
-    original_msg: str,
-    on_stream: Any,
-) -> dict[str, Any]:
-    """Stream LLM response and post-process for display.
-
-    Collects full response via streaming (faster TTFB), parses action,
-    then emits the clean message content via on_stream for 'respond' actions.
-    """
-    chunks: list[str] = []
-    response = await litellm.acompletion(
-        model=resolved["model"],
-        messages=messages,
-        api_key=resolved["api_key"],
-        api_base=resolved["api_base"],
-        stream=True,
-    )
-    async for part in response:
-        delta = part.choices[0].delta
-        text = getattr(delta, "content", None) or ""
-        if text:
-            chunks.append(text)
-
-    full = "".join(chunks)
-    parsed = _parse_chat_action(full, original_msg)
-
-    if parsed.get("action") == "respond":
-        msg = parsed.get("message", "")
-        for char in msg:
-            on_stream(char)
-
-    return parsed
 
 
 def _parse_chat_action(content: str, original_msg: str) -> dict[str, Any]:

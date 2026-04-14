@@ -57,10 +57,29 @@ async def step(session: Session) -> StepResult:
     config = session.config
     agent_cfg = config.get("agent", {})
     tool_budget = agent_cfg.get("tool_budget", DEFAULT_TOOL_BUDGET)
+    budget_max = agent_cfg.get("tool_budget_max", tool_budget * 2)
     error_threshold = agent_cfg.get("error_threshold", DEFAULT_ERROR_THRESHOLD)
     same_file_limit = agent_cfg.get("same_file_read_limit", 3)
     read_wo_edit_thresh = agent_cfg.get("read_without_edit_threshold", 8)
     read_ratio_threshold = agent_cfg.get("read_ratio_warn", 0.70)
+
+    extend_threshold = int(tool_budget * 0.75)
+    if (
+        session.evolution_mode
+        and not session._budget_extended
+        and session._has_any_edit
+        and session.tool_calls_count >= extend_threshold
+        and tool_budget < budget_max
+    ):
+        extension = min(20, budget_max - tool_budget)
+        agent_cfg["tool_budget"] = tool_budget + extension
+        tool_budget = agent_cfg["tool_budget"]
+        session._budget_extended = True
+        if session.on_text:
+            session.on_text(
+                f"  [budget] 检测到活跃工作，预算扩展 +{extension}"
+                f" → {tool_budget}"
+            )
 
     if session.tool_calls_count >= tool_budget:
         if not session._has_any_edit:

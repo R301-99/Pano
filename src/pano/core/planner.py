@@ -26,7 +26,7 @@ PLANNER_SYSTEM = """\
 
 ## Coder 的能力
 
-可用工具: read_file, edit_file, write_file, list_dir
+可用工具: read_file, edit_file, write_file, list_dir, search_in_file
 禁用工具: bash, web_search（进化模式下不可用）
 工具预算: 40 次调用（超出自动终止）
 workspace: src/pano/（所有路径相对于此目录）
@@ -130,21 +130,23 @@ _CODER_CONTRACT = """\
 ---
 ## 执行环境（系统自动注入，不可修改）
 
-可用工具: read_file, edit_file, write_file, list_dir
+可用工具: read_file, edit_file, write_file, list_dir, search_in_file
 禁用工具: bash, web_search（进化模式下不可用）
 workspace: src/pano/（所有路径相对于此目录）
 路径示例: cli.py, genome/agent.py, core/evolver.py
 
 ## 工作流（严格遵守）
 
-**每次修改必须：先 read_file 看到真实代码 → 再 edit_file**
+**每次修改必须：先看到真实代码 → 再 edit_file**
 
-1. read_file 目标文件（用 offset/limit 定位目标区域）
-2. 基于看到的**真实代码内容**构造 edit_file 的 search 参数
-3. edit_file 执行修改
-4. 如果 edit_file 失败（search 不匹配），重新 read_file 确认后重试
+1. search_in_file(path, '关键词') — 快速定位目标代码位置
+2. read_file(path, offset=行号, limit=行数) — 精读目标区域
+3. 基于看到的**真实代码内容**构造 edit_file 的 search 参数
+4. edit_file 执行修改（.py 文件会自动语法校验，SyntaxError 会自动回滚）
+5. 如果 edit_file 失败，重新 read_file 确认后重试
 
 **禁止凭记忆或猜测构造 edit_file 的 search 内容。**
+**search_in_file 不计入同文件读取限制，优先使用。**
 
 ## 预算（40 次，严格执行）
 

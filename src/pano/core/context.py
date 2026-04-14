@@ -44,44 +44,71 @@ def build_project_meta() -> str:
     )
 
 
-def build_genome_summary(max_chars: int = 4000) -> str:
-    """Build a concise summary of genome/ and core/ file structure."""
+def _extract_file_deps(lines: list[str]) -> str:
+    """Extract imports and key global assignments for dependency awareness."""
+    imports: list[str] = []
+    globals_: list[str] = []
+    for ln in lines:
+        stripped = ln.strip()
+        if stripped.startswith("from ") and " import " in stripped:
+            mod = stripped.split("from ", 1)[1].split(" import")[0].strip()
+            if not mod.startswith("pano"):
+                imports.append(mod.split(".")[-1])
+        elif stripped.startswith("import "):
+            mod = stripped.split("import ", 1)[1].split(" as ")[0].split(",")[0].strip()
+            if not mod.startswith("pano"):
+                imports.append(mod.split(".")[-1])
+        elif "=" in stripped and not stripped.startswith(("def ", "class ", "#", "if ", "for ")):
+            name = stripped.split("=")[0].strip()
+            if name.isidentifier() and name[0].islower() and "(" in stripped:
+                rhs = stripped.split("=", 1)[1].strip()
+                call = rhs.split("(")[0].strip()
+                if call and call[0].isupper():
+                    globals_.append(f"{name}={call}()")
+    deps = imports[:6]
+    if globals_:
+        deps.extend(globals_[:3])
+    return ", ".join(deps) if deps else ""
+
+
+def build_genome_summary(max_chars: int = 6000) -> str:
+    """Build a concise summary of genome/ and core/ file structure with deps."""
     SRC_DIR = PROJECT_ROOT / "src" / "pano"
     CORE_DIR = SRC_DIR / "core"
 
     parts: list[str] = []
     total = 0
 
-    for scan_dir, label in [
-        (GENOME_DIR, "genome"),
-        (CORE_DIR, "core"),
-    ]:
+    scan_targets = [(GENOME_DIR, "genome"), (CORE_DIR, "core")]
+    all_files: list[tuple[str, list[str]]] = []
+
+    for scan_dir, _label in scan_targets:
         if not scan_dir.exists():
             continue
         for path in sorted(scan_dir.rglob("*.py")):
-            rel = path.relative_to(SRC_DIR)
+            rel = str(path.relative_to(SRC_DIR))
             content = path.read_text(encoding="utf-8")
-            lines = content.splitlines()
-            sigs = [
-                ln.strip()
-                for ln in lines
-                if ln.strip().startswith(("def ", "class ", "async def "))
-            ]
-            entry = f"- {rel}: {', '.join(sigs[:5])}"
-            if total + len(entry) > max_chars:
-                break
-            parts.append(entry)
-            total += len(entry)
+            all_files.append((rel, content.splitlines()))
 
     cli_path = SRC_DIR / "cli.py"
     if cli_path.exists():
         content = cli_path.read_text(encoding="utf-8")
+        all_files.append(("cli.py", content.splitlines()))
+
+    for rel, lines in all_files:
         sigs = [
             ln.strip()
-            for ln in content.splitlines()
+            for ln in lines
             if ln.strip().startswith(("def ", "class ", "async def "))
         ]
-        parts.append(f"- cli.py: {', '.join(sigs[:5])}")
+        deps = _extract_file_deps(lines)
+        entry = f"- {rel} ({len(lines)}L): {', '.join(sigs[:5])}"
+        if deps:
+            entry += f"\n  uses: {deps}"
+        if total + len(entry) > max_chars:
+            break
+        parts.append(entry)
+        total += len(entry)
 
     return "\n".join(parts) if parts else "(src/pano/ 为空)"
 

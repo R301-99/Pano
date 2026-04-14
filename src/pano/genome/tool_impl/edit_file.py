@@ -10,8 +10,38 @@ from __future__ import annotations
 
 import difflib
 import shutil
+from pathlib import Path
 
 from pano.genome.tool_impl.base import ToolResult, validate_path_in_workspace
+
+
+def _check_python_syntax(target: Path, new_content: str) -> str | None:
+    """Compile-check .py content. Returns error message or None if valid."""
+    if target.suffix != ".py":
+        return None
+    try:
+        compile(new_content, str(target), "exec")
+        return None
+    except SyntaxError as e:
+        return f"SyntaxError at line {e.lineno}: {e.msg}"
+
+
+def _write_with_syntax_guard(
+    target: Path, new_content: str, bak_path: Path, path: str, metadata: dict,
+) -> ToolResult | None:
+    """Write content and syntax-check .py files. Returns error ToolResult or None on success."""
+    target.write_text(new_content, encoding="utf-8")
+    err = _check_python_syntax(target, new_content)
+    if err:
+        shutil.copy2(bak_path, target)
+        return ToolResult(
+            success=False,
+            error=(
+                f"编辑已回滚: {err}。"
+                "替换内容导致语法错误，请检查 replace 的完整性（括号、缩进、引号等）。"
+            ),
+        )
+    return None
 
 
 def _find_exact_match(content: str, search: str) -> list[int]:
@@ -211,18 +241,18 @@ async def edit_file_tool(
 
     # Append mode
     if not search:
-        shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+        bak_path = target.with_suffix(target.suffix + ".bak")
+        shutil.copy2(target, bak_path)
         new_content = content.rstrip("\n") + "\n" + replace
-        target.write_text(new_content, encoding="utf-8")
-        new_lines = len(new_content.splitlines())
+        meta = {"edit_mode": "append", "original_lines": original_lines,
+                "new_lines": len(new_content.splitlines())}
+        err = _write_with_syntax_guard(target, new_content, bak_path, path, meta)
+        if err:
+            return err
         return ToolResult(
             success=True,
-            output=f"已在 {path} 末尾追加内容（{new_lines} 行）",
-            metadata={
-                "edit_mode": "append",
-                "original_lines": original_lines,
-                "new_lines": new_lines,
-            },
+            output=f"已在 {path} 末尾追加内容（{meta['new_lines']} 行）",
+            metadata=meta,
         )
 
     # Level 1: exact match
@@ -300,18 +330,21 @@ async def edit_file_tool(
             if content.endswith("\n"):
                 new_content += "\n"
 
-            shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
-            target.write_text(new_content, encoding="utf-8")
-            new_lines = len(new_content.splitlines())
+            bak_path = target.with_suffix(target.suffix + ".bak")
+            shutil.copy2(target, bak_path)
+            meta = {"edit_mode": "search_replace",
+                    "match_strategy": "indent_tolerant",
+                    "original_lines": original_lines,
+                    "new_lines": len(new_content.splitlines())}
+            err = _write_with_syntax_guard(
+                target, new_content, bak_path, path, meta,
+            )
+            if err:
+                return err
             return ToolResult(
                 success=True,
                 output=f"已编辑 {path}（缩进容差匹配，修改 {len(search_lines)} 行）",
-                metadata={
-                    "edit_mode": "search_replace",
-                    "match_strategy": "indent_tolerant",
-                    "original_lines": original_lines,
-                    "new_lines": new_lines,
-                },
+                metadata=meta,
             )
 
         # Level 3: failure with detailed hints + line range suggestion
@@ -370,21 +403,20 @@ async def edit_file_tool(
         )
 
     # Single exact match
-    shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+    bak_path = target.with_suffix(target.suffix + ".bak")
+    shutil.copy2(target, bak_path)
     new_content = content[: positions[0]] + replace + content[positions[0] + len(search) :]
-    target.write_text(new_content, encoding="utf-8")
-
-    new_lines = len(new_content.splitlines())
+    meta = {"edit_mode": "search_replace", "match_strategy": "exact",
+            "original_lines": original_lines,
+            "new_lines": len(new_content.splitlines())}
+    err = _write_with_syntax_guard(target, new_content, bak_path, path, meta)
+    if err:
+        return err
     return ToolResult(
         success=True,
         output=(
             f"已编辑 {path}（精确匹配，"
             f"替换 {len(search.splitlines())} 行 → {len(replace.splitlines())} 行）"
         ),
-        metadata={
-            "edit_mode": "search_replace",
-            "match_strategy": "exact",
-            "original_lines": original_lines,
-            "new_lines": new_lines,
-        },
+        metadata=meta,
     )

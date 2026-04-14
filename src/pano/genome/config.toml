@@ -3,6 +3,7 @@ max_turns = 50
 context_window = 32000
 keep_last_messages = 10
 tool_budget = 40
+tool_budget_max = 80
 error_threshold = 5
 read_without_edit_threshold = 8
 same_file_read_limit = 5

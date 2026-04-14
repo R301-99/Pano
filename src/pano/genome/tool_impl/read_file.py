@@ -14,24 +14,41 @@ import re
 from pano.genome.tool_impl.base import ToolResult, validate_path_in_workspace
 
 MAX_LINES = 10000
-SMART_TRUNCATE_THRESHOLD = 500
+SMART_TRUNCATE_THRESHOLD = 300
 SIGNATURE_RE = re.compile(
     r"^( *)(def |async def |class )", re.MULTILINE,
 )
 
 
 def _build_signature_index(text: str) -> str:
-    """Extract function/class signatures with line numbers."""
+    """Extract function/class signatures with line ranges."""
     lines = text.splitlines()
-    sigs: list[str] = []
-    for i, line in enumerate(lines, 1):
+    total = len(lines)
+    entries: list[tuple[int, int, str]] = []
+
+    for i, line in enumerate(lines):
         stripped = line.lstrip()
         if stripped.startswith(("def ", "async def ", "class ")):
             indent = len(line) - len(stripped)
-            prefix = "  " * (indent // 4)
             sig = stripped.split(":", 1)[0].rstrip()
-            sigs.append(f"  {i:4d} | {prefix}{sig}")
-    return "\n".join(sigs) if sigs else "(无函数/类定义)"
+            prefix = "  " * (indent // 4)
+            entries.append((i, indent, f"{prefix}{sig}"))
+
+    if not entries:
+        return "(无函数/类定义)"
+
+    sigs: list[str] = []
+    for idx, (start, indent, label) in enumerate(entries):
+        if idx + 1 < len(entries):
+            next_start = entries[idx + 1][0]
+            end = next_start - 1
+            while end > start and not lines[end].strip():
+                end -= 1
+        else:
+            end = total - 1
+        sigs.append(f"  L{start + 1:>4d}-L{end + 1:<4d} | {label}")
+
+    return "\n".join(sigs)
 
 
 async def read_file_tool(
