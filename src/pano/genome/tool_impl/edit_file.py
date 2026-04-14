@@ -44,6 +44,62 @@ def _write_with_syntax_guard(
     return None
 
 
+def _lineno_replace(
+    target: Path,
+    content: str,
+    path: str,
+    replace: str,
+    start: int,
+    end: int,
+    original_lines: int,
+) -> ToolResult:
+    """Replace lines [start, end] (1-indexed, inclusive) with replace text."""
+    lines = content.splitlines(keepends=True)
+    total = len(lines)
+
+    if start < 1 or end < start or start > total:
+        return ToolResult(
+            success=False,
+            error=(
+                f"行号范围无效: start={start}, end={end}, "
+                f"文件共 {total} 行。start 必须 >=1 且 <= {total}，end >= start。"
+            ),
+        )
+    end = min(end, total)
+
+    before = lines[: start - 1]
+    after = lines[end:]
+    replace_lines = replace.splitlines(keepends=True)
+    if replace_lines and not replace_lines[-1].endswith("\n"):
+        replace_lines[-1] += "\n"
+
+    new_lines = before + replace_lines + after
+    new_content = "".join(new_lines)
+
+    bak_path = target.with_suffix(target.suffix + ".bak")
+    shutil.copy2(target, bak_path)
+    meta = {
+        "edit_mode": "lineno_replace",
+        "lineno_start": start,
+        "lineno_end": end,
+        "replaced_lines": end - start + 1,
+        "new_lines_count": len(replace_lines),
+        "original_lines": original_lines,
+        "new_lines": len(new_content.splitlines()),
+    }
+    err = _write_with_syntax_guard(target, new_content, bak_path, path, meta)
+    if err:
+        return err
+    return ToolResult(
+        success=True,
+        output=(
+            f"已编辑 {path}（行号替换 L{start}-L{end}，"
+            f"{end - start + 1} 行 → {len(replace_lines)} 行）"
+        ),
+        metadata=meta,
+    )
+
+
 def _find_exact_match(content: str, search: str) -> list[int]:
     positions = []
     start = 0
@@ -215,11 +271,15 @@ async def edit_file_tool(
     replace: str,
     *,
     workspace: str,
+    lineno_start: int | None = None,
+    lineno_end: int | None = None,
 ) -> ToolResult:
-    """Edit a file via SEARCH/REPLACE with three-level matching.
+    """Edit a file via SEARCH/REPLACE or LINE-NUMBER replacement.
 
-    - Empty search → append to end of file
-    - Multiple matches → reject, ask for more context
+    Modes (priority order):
+    1. lineno_start + lineno_end set → replace specified line range
+    2. search empty → append to end of file
+    3. search non-empty → three-level matching (exact / indent-tolerant / fail)
     """
     try:
         target = validate_path_in_workspace(path, workspace)
@@ -238,6 +298,11 @@ async def edit_file_tool(
         return ToolResult(success=False, error=f"读取失败：{e}")
 
     original_lines = len(content.splitlines())
+
+    # Line-number replacement mode
+    if lineno_start is not None and lineno_end is not None:
+        return _lineno_replace(target, content, path, replace,
+                               lineno_start, lineno_end, original_lines)
 
     # Append mode
     if not search:

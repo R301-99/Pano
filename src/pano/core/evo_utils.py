@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from pano import PROJECT_ROOT
+from pano.core.failure_patterns import build_failure_context
 from pano.genome.prompts import load_evolution_prompt
 
 EVOLUTION_LOG = PROJECT_ROOT / "logs" / "evolution.jsonl"
@@ -148,6 +149,10 @@ def build_evolution_messages(
     sections.append(genome_source)
     sections.append("## 近期进化日志\n\n" + recent_evo_log)
     sections.append("## 近期工作日志\n\n" + recent_work_log)
+
+    failure_ctx = build_failure_context()
+    if failure_ctx:
+        sections.append(failure_ctx)
 
     if task_plan:
         sections.append(

@@ -28,13 +28,21 @@ PLANNER_SYSTEM = """\
 
 可用工具: read_file, edit_file, write_file, list_dir, search_in_file
 禁用工具: bash, web_search（进化模式下不可用）
-工具预算: 40 次调用（超出自动终止）
+工具预算: 40 次调用（活跃编辑时自动扩展到 80）
 workspace: src/pano/（所有路径相对于此目录）
 
 **关键限制：**
-- 同一文件最多读取 5 次（edit_file 失败后计数会回退）
+- 同一文件最多读取 5 次（edit_file 失败后计数会回退；可被 human-in-loop 放行）
 - 连续 8 次 read_file 无 edit_file 会触发强制警告
-- 大文件（>500行）首次读取返回函数索引，需用 offset/limit
+- 大文件（>300行）首次读取返回函数索引，需用 offset/limit
+- 连续错误达 5 次时系统会询问用户是否继续
+
+**edit_file 支持两种模式：**
+1. search/replace: 精确匹配替换（适合小范围修改）
+2. lineno_start + lineno_end: 行号范围替换（适合复杂多行结构如函数签名、装饰器等）
+
+当 search/replace 因复杂缩进或多行匹配失败时，**应切换到行号模式**：
+先 search_in_file 定位 → read_file(offset, limit) 确认 → edit_file(lineno_start, lineno_end)
 
 ## 输出格式
 
@@ -46,11 +54,10 @@ workspace: src/pano/（所有路径相对于此目录）
 - `文件路径` — 修改 `函数/类名`: [做什么改动，描述意图]
 
 ### Coder 工作流
-1. read_file(`文件路径`) — 阅读目标代码，确认实际结构
-2. 根据实际看到的代码内容，执行 edit_file
-3. read_file(下一个文件) — 阅读并确认
-4. 执行 edit_file
-...
+1. search_in_file(`文件路径`, '关键词') — 快速定位
+2. read_file(`文件路径`, offset=N, limit=M) — 精读目标区域
+3. edit_file — 优先 search/replace，失败则用 lineno 模式
+4. 下一个文件同样流程
 
 ## 关键原则
 
@@ -135,33 +142,48 @@ _CODER_CONTRACT = """\
 workspace: src/pano/（所有路径相对于此目录）
 路径示例: cli.py, genome/agent.py, core/evolver.py
 
+## edit_file 两种模式
+
+**模式 A — search/replace（默认）：**
+edit_file(path, search="精确匹配文本", replace="替换内容")
+
+**模式 B — 行号替换（推荐用于复杂结构）：**
+edit_file(path, replace="替换内容", lineno_start=起始行, lineno_end=结束行)
+- 先用 search_in_file + read_file 确认行号后使用
+- 适合多行函数签名、装饰器、嵌套结构等 search 难以匹配的场景
+- search 参数留空或省略
+
+**选择策略：**
+- 简单的单行/小段修改 → 模式 A
+- 复杂多行结构或模式 A 失败 → 立即切换模式 B
+- 不要在模式 A 失败后反复重试超过 2 次
+
 ## 工作流（严格遵守）
 
 **每次修改必须：先看到真实代码 → 再 edit_file**
 
-1. search_in_file(path, '关键词') — 快速定位目标代码位置
+1. search_in_file(path, '关键词') — 快速定位
 2. read_file(path, offset=行号, limit=行数) — 精读目标区域
-3. 基于看到的**真实代码内容**构造 edit_file 的 search 参数
-4. edit_file 执行修改（.py 文件会自动语法校验，SyntaxError 会自动回滚）
-5. 如果 edit_file 失败，重新 read_file 确认后重试
+3. edit_file — 用看到的真实代码构造参数
+4. 如果 search/replace 失败 → 用 lineno 模式重试
 
 **禁止凭记忆或猜测构造 edit_file 的 search 内容。**
 **search_in_file 不计入同文件读取限制，优先使用。**
 
-## 预算（40 次，严格执行）
+## 预算（40 次起步，活跃编辑时自动扩展到 80）
 
 | 阶段 | 预算 | 说明 |
 |------|------|------|
-| 探索 | ≤8 次 | read_file 了解目标文件 |
-| 修改 | ≤22 次 | edit_file 执行修改 |
+| 定位 | ≤8 次 | search_in_file + read_file |
+| 修改 | ≤25 次 | edit_file 执行修改 |
 | 验证 | ≤5 次 | read_file 确认修改 |
-| 重试 | ≤5 次 | 处理匹配失败 |
 
-## 系统护栏（自动执行）
+## 系统护栏（软限制 + 用户确认）
 
-- 同一文件读取超过 5 次 → 拦截（edit_file 失败后计数回退）
-- 连续 8 次 read_file 无 edit_file → 强制警告
-- 前 20 次调用中无 edit_file → 进化必定失败
+- 同一文件读取超过 5 次 → 询问用户是否继续（edit_file 失败后计数回退）
+- 连续 5 次错误 → 询问用户是否继续
+- 工具预算耗尽 → 询问用户是否追加 20 次
+- .py 文件 edit_file 后自动语法校验，SyntaxError 自动回滚
 """
 
 
@@ -184,6 +206,7 @@ async def invoke_coder(
     on_text: Any = None,
     system_prompt: str | None = None,
     evolution_mode: bool = True,
+    confirm_callback: Any = None,
 ) -> dict[str, Any]:
     """Invoke Coder with a plan. Only Planner can call this.
 
@@ -201,4 +224,5 @@ async def invoke_coder(
         on_text=on_text,
         system_prompt=system_prompt,
         evolution_mode=evolution_mode,
+        confirm_callback=confirm_callback,
     )

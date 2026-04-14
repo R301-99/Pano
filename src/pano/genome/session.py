@@ -6,6 +6,7 @@ across agent_loop, guardrails, and external callers.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -33,6 +34,7 @@ class Session:
     output_tokens: int = 0
     turns: int = 0
     on_text: Callable[[str], None] | None = None
+    confirm_callback: Callable[[str], Any] | None = None
     last_response: str = ""
     last_error: str = ""
     evolution_mode: bool = False
@@ -51,6 +53,15 @@ class Session:
     _budget_warnings_sent: set[float] = field(default_factory=set)
     _budget_extended: bool = False
     _failure_reason: str = ""
+
+    async def confirm(self, prompt: str, *, default: bool = False) -> bool:
+        """Ask for human confirmation. Falls back to default if no callback."""
+        if self.confirm_callback is None:
+            return default
+        result = self.confirm_callback(prompt)
+        if asyncio.iscoroutine(result) or asyncio.isfuture(result):
+            return bool(await result)
+        return bool(result)
 
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
         """Serialize session state to the standard result dict."""

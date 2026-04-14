@@ -125,3 +125,22 @@ def diff_from(ref: str) -> str:
         return ""
     r = _run(f"git diff {ref}")
     return r.stdout.strip()
+
+
+def stash_save(message: str) -> bool:
+    """Stash current changes with a descriptive message. Returns True on success."""
+    _run("git add -A")
+    r = _run_list(["git", "stash", "push", "-m", message])
+    return r.returncode == 0 and "No local changes" not in r.stdout
+
+
+def stash_pop() -> bool:
+    """Pop the most recent stash. Returns True on success."""
+    r = _run("git stash pop")
+    return r.returncode == 0
+
+
+def stash_list() -> list[str]:
+    """Return list of stash entries."""
+    r = _run("git stash list")
+    return [line.strip() for line in r.stdout.strip().splitlines() if line.strip()]

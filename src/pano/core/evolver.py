@@ -12,6 +12,7 @@ from typing import Any
 
 from pano.core.constitution import check_quick, check_self
 from pano.core.context import build_evolution_history
+from pano.core.events import EventBus, set_bus
 from pano.core.evo_utils import (
     SRC_DIR,
     append_log,
@@ -27,6 +28,7 @@ from pano.core.evo_utils import (
     save_memory_on_evolve,
     save_planner_memory,
 )
+from pano.core.failure_patterns import save_failure_pattern
 from pano.core.git_ops import (
     changed_files_from,
     commit,
@@ -34,6 +36,7 @@ from pano.core.git_ops import (
     diff_summary,
     revert,
     snapshot,
+    stash_save,
 )
 
 
@@ -43,10 +46,15 @@ async def evolve(
     hint: str = "",
     on_text: Any = None,
     dry_run: bool = False,
+    confirm_callback: Any = None,
 ) -> dict[str, Any]:
     """Execute one evolution cycle: Planner → Coder → Reviewer → commit."""
     generation = next_generation()
     max_fix_attempts = config.get("evolution", {}).get("max_attempts", 3)
+
+    bus = EventBus(generation=generation)
+    set_bus(bus)
+    bus.emit("evolve_start", {"hint": hint, "generation": generation})
 
     if not dry_run:
         snapshot_ref = snapshot(f"pre-evolve-gen{generation}")
@@ -59,6 +67,7 @@ async def evolve(
 
     if reviewer_cfg.get("enabled", True) and hint:
         emit(on_text, "planner", "规划中...")
+        bus.emit("phase", {"name": "planner", "status": "start"}, agent="planner")
 
         from pano.core.planner import plan_task
 
@@ -126,10 +135,13 @@ async def evolve(
                     generation, hint=hint, plan=task_plan,
                     plan_review=plan_review, final_outcome="plan_rejected",
                 )
+                bus.emit("evolve_end", {"success": False, "reason": "plan_rejected"})
+                set_bus(None)
                 return {"success": False, "generation": generation, **record}
 
     # --- Phase 1: Coder executes plan ---
     emit(on_text, "coder", "准备执行...")
+    bus.emit("phase", {"name": "coder", "status": "start"}, agent="coder")
     genome_source = read_genome_source()
     recent_evo_log = build_evolution_history()
     recent_work_log = read_recent_work_log(config)
@@ -168,6 +180,7 @@ async def evolve(
                 on_text=on_text,
                 system_prompt=system_prompt,
                 evolution_mode=True,
+                confirm_callback=confirm_callback,
             )
         else:
             result = await invoke_coder(
@@ -177,6 +190,7 @@ async def evolve(
                 on_text=on_text,
                 system_prompt=system_prompt,
                 evolution_mode=True,
+                confirm_callback=confirm_callback,
             )
 
         coder_stats = (
@@ -195,6 +209,13 @@ async def evolve(
         if not result.get("has_edit") and fix_attempt == 1:
             emit(on_text, "coder", "警告: Coder 未执行任何 edit_file")
             emit(on_text, "coder", "跳过重试，直接标记失败")
+            save_failure_pattern(
+                generation, hint, outcome="no_edit",
+                failure_reason=result.get("failure_reason", ""),
+                tool_distribution=result.get("tool_distribution"),
+                errors_count=result.get("errors_count", 0),
+                plan_snippet=task_plan[:200] if task_plan else "",
+            )
             revert(snapshot_ref)
             record = make_fail_record(
                 generation, 1, [["Coder 未执行 edit_file"]], hint,
@@ -209,6 +230,8 @@ async def evolve(
                 generation, hint=hint, plan=task_plan,
                 coder_result=result, final_outcome="no_edit",
             )
+            bus.emit("evolve_end", {"success": False, "reason": "no_edit"})
+            set_bus(None)
             return {"success": False, "generation": generation, **record}
 
         emit(on_text, "pytest", "验证中...")
@@ -222,6 +245,14 @@ async def evolve(
             emit(on_text, "pytest", f"✗ {v}")
 
     if not pytest_passed:
+        save_failure_pattern(
+            generation, hint, outcome="pytest_failed",
+            failure_reason="; ".join(all_violations[-1][:3]) if all_violations else "",
+            changed_files=changed_files_from(snapshot_ref),
+            tool_distribution=result.get("tool_distribution"),
+            errors_count=result.get("errors_count", 0),
+            plan_snippet=task_plan[:200] if task_plan else "",
+        )
         revert(snapshot_ref)
         record = make_fail_record(
             generation, max_fix_attempts, all_violations, hint,
@@ -234,9 +265,12 @@ async def evolve(
             coder_result=result, pytest_passed=False,
             violations=all_violations, final_outcome="pytest_failed",
         )
+        bus.emit("evolve_end", {"success": False, "reason": "pytest_failed"})
+        set_bus(None)
         return {"success": False, "generation": generation, **record}
 
     # --- Phase 2: Reviewer independently reviews ---
+    bus.emit("phase", {"name": "reviewer", "status": "start"}, agent="reviewer")
     review_info = await _run_reviewer(
         snapshot_ref=snapshot_ref,
         agent_reasoning=result.get("output", ""),
@@ -245,6 +279,17 @@ async def evolve(
     )
 
     if not review_info.get("accepted", True):
+        if result.get("has_edit"):
+            stash_save(f"gen{generation}: {hint[:60]}")
+            emit(on_text, "stash", f"部分成果已 stash (gen{generation})")
+        save_failure_pattern(
+            generation, hint, outcome="reviewer_rejected",
+            failure_reason=review_info.get("reason", "")[:200],
+            changed_files=changed_files_from(snapshot_ref),
+            tool_distribution=result.get("tool_distribution"),
+            errors_count=result.get("errors_count", 0),
+            plan_snippet=task_plan[:200] if task_plan else "",
+        )
         revert(snapshot_ref)
         record = {
             "timestamp": now_iso(),
@@ -267,6 +312,8 @@ async def evolve(
             coder_result=result, pytest_passed=True,
             reviewer_info=review_info, final_outcome="reviewer_rejected",
         )
+        bus.emit("evolve_end", {"success": False, "reason": "reviewer_rejected"})
+        set_bus(None)
         return {"success": False, "generation": generation, **record}
 
     # --- Phase 3: Self-check ---
@@ -290,6 +337,8 @@ async def evolve(
             coder_result=result, pytest_passed=True,
             reviewer_info=review_info, final_outcome="selfcheck_failed",
         )
+        bus.emit("evolve_end", {"success": False, "reason": "selfcheck_failed"})
+        set_bus(None)
         return {"success": False, "generation": generation, **record}
     emit(on_text, "selfcheck", "通过 ✓")
 
@@ -326,6 +375,8 @@ async def evolve(
         reviewer_info=review_info, final_outcome="success",
         commit_hash=commit_hash,
     )
+    bus.emit("evolve_end", {"success": True, "generation": generation})
+    set_bus(None)
     return {"success": True, "generation": generation, **record}
 
 

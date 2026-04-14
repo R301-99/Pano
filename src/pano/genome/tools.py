@@ -96,9 +96,11 @@ _SCHEMA_EDIT_FILE: dict = {
     "function": {
         "name": "edit_file",
         "description": (
-            "SEARCH/REPLACE 精准编辑。search 必须与文件内容完全匹配（含缩进）。"
-            "search 为空则在文件末尾追加。多处匹配会拒绝，需提供更多上下文。"
-            "这是你最重要的工具——预算的大部分应该用在这里。"
+            "文件编辑工具，支持两种模式："
+            "1) SEARCH/REPLACE: search 精确匹配（含缩进），search 为空则追加到末尾；"
+            "2) 行号替换: 设置 lineno_start + lineno_end 直接替换指定行范围"
+            "（用 read_file 或 search_in_file 先确认行号）。"
+            "search/replace 匹配失败时，推荐切换到行号模式。"
         ),
         "parameters": {
             "type": "object",
@@ -109,14 +111,22 @@ _SCHEMA_EDIT_FILE: dict = {
                 },
                 "search": {
                     "type": "string",
-                    "description": "要查找的内容（精确匹配）",
+                    "description": "要查找的内容（精确匹配，与 lineno 二选一）",
                 },
                 "replace": {
                     "type": "string",
                     "description": "替换为的新内容",
                 },
+                "lineno_start": {
+                    "type": "integer",
+                    "description": "起始行号（1-based，与 lineno_end 配合使用）",
+                },
+                "lineno_end": {
+                    "type": "integer",
+                    "description": "结束行号（1-based，含该行，与 lineno_start 配合）",
+                },
             },
-            "required": ["path", "search", "replace"],
+            "required": ["path", "replace"],
         },
     },
 }
@@ -290,11 +300,19 @@ async def dispatch_tool(
             workspace=workspace,
         )
     elif name == "edit_file":
+        lineno_s = args.get("lineno_start")
+        lineno_e = args.get("lineno_end")
+        if lineno_s is not None:
+            lineno_s = int(lineno_s)
+        if lineno_e is not None:
+            lineno_e = int(lineno_e)
         result = await edit_file_tool(
             args.get("path", ""),
             args.get("search", ""),
             args.get("replace", ""),
             workspace=workspace,
+            lineno_start=lineno_s,
+            lineno_end=lineno_e,
         )
     elif name == "list_dir":
         result = await list_dir_tool(

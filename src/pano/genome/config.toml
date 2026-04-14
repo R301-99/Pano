@@ -11,9 +11,10 @@ read_ratio_warn = 0.70
 
 [tools]
 allowed_commands = [
-    "python", "cat", "ls", "echo", "pip", "pytest", "git",
+    "python", "python3", "cat", "ls", "echo", "pip", "pytest", "git",
     "grep", "head", "tail", "wc", "find", "sort", "diff",
     "rm", "mkdir", "cp", "mv", "touch", "chmod",
+    "ruff", "uv",
 ]
 command_timeout = 30
 

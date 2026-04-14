@@ -63,10 +63,11 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 **先读后改。禁止凭猜测构造 edit_file 的 search 参数。**
 
 - 每次 edit_file 前必须先 read_file 看到目标代码的真实内容
-- 用 read_file 返回的精确文本来构造 search 参数，逐字复制
-- 每个文件最多读 {read_limit} 次（edit_file 失败后计数回退）
+- **search/replace 模式**: 用 read_file 返回的精确文本构造 search，逐字复制
+- **行号模式**: 用 read_file 确认行号后，设置 lineno_start + lineno_end
+- 每个文件最多读 {read_limit} 次（edit_file 失败后计数回退，也可被用户放行）
 - 连续 {read_wo_edit} 次 read_file 无 edit_file 会触发警告
-- edit_file 匹配失败说明你的 search 内容不对，重新 read 确认
+- search/replace 匹配失败 2 次后，**必须切换到行号模式**
 
 ## 预算分配策略（{tool_budget} 次工具调用）
 
@@ -85,12 +86,15 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 1. `search_in_file(path, '关键词')` 快速定位目标代码行号
 2. `read_file(path, offset=行号, limit=行数)` 精读目标区域
-3. 从返回内容中复制要修改的片段作为 search
-4. `edit_file` 执行修改（.py 文件自动语法校验，SyntaxError 自动回滚）
-5. 如果 edit_file 失败 → 重新 `read_file` 确认 → 重试
+3. `edit_file` 执行修改——两种模式：
+   - **search/replace 模式**: 从 read 结果中复制精确文本作为 search
+   - **行号模式**: `edit_file(path, replace=内容, lineno_start=N, lineno_end=M)`
+4. search/replace 失败 **不要反复重试**，立即切换行号模式
+5. .py 文件自动语法校验，SyntaxError 自动回滚
 6. 下一个文件重复 1-5
 7. 完成后输出总结
 
+**当修改复杂多行结构（函数签名、装饰器、类定义头）时，直接用行号模式更可靠。**
 **search_in_file 比 read_file 更节省预算，优先使用。**
 
 ## 路径规则（workspace = src/pano/）

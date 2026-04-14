@@ -193,6 +193,16 @@ def chat(
 
     _quit_words = {"quit", "exit", "bye", "退出", "再见", "q"}
 
+    def _cli_confirm(prompt: str) -> bool:
+        """Synchronous human-in-the-loop confirmation via CLI."""
+        try:
+            answer = console.input(
+                f"\n[bold yellow]⚠ {prompt}[/bold yellow] [dim](y/N)[/dim] "
+            ).strip().lower()
+            return answer in ("y", "yes", "是")
+        except (EOFError, KeyboardInterrupt):
+            return False
+
     async def _run() -> None:
         from pano.core.chat_agent import chat_agent_decide
 
@@ -253,6 +263,7 @@ def chat(
                 )
                 await _run_evolve(
                     hint=hint, config=config, on_text=on_tool,
+                    confirm_callback=_cli_confirm,
                 )
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({
@@ -322,11 +333,15 @@ async def _run_evolve(
     hint: str,
     config: dict,
     on_text: Any = None,
+    confirm_callback: Any = None,
 ) -> None:
     """Trigger evolution pipeline."""
     from pano.core.evolver import evolve as do_evolve
 
-    result = await do_evolve(config=config, hint=hint, on_text=on_text)
+    result = await do_evolve(
+        config=config, hint=hint, on_text=on_text,
+        confirm_callback=confirm_callback,
+    )
     gen = result.get("generation", "?")
     if result.get("success"):
         rv = result.get("reviewer", {})
@@ -443,8 +458,20 @@ def evolve(
 
     from pano.core.evolver import evolve as do_evolve
 
+    def _evolve_confirm(prompt: str) -> bool:
+        try:
+            answer = console.input(
+                f"\n[bold yellow]⚠ {prompt}[/bold yellow] [dim](y/N)[/dim] "
+            ).strip().lower()
+            return answer in ("y", "yes", "是")
+        except (EOFError, KeyboardInterrupt):
+            return False
+
     result = asyncio.run(
-        do_evolve(config=config, hint=hint, on_text=on_text, dry_run=dry_run)
+        do_evolve(
+            config=config, hint=hint, on_text=on_text, dry_run=dry_run,
+            confirm_callback=_evolve_confirm,
+        )
     )
 
     if dry_run:
@@ -568,6 +595,26 @@ def log(
         table.add_row(gen, ts, status, rev_info, hint_display)
 
     console.print(table)
+
+
+# ---- ui ----
+
+
+@app.command()
+def ui(
+    port: Annotated[
+        int,
+        typer.Option("--port", "-p", help="HTTP port"),
+    ] = 8420,
+    ws_port: Annotated[
+        int,
+        typer.Option("--ws-port", help="WebSocket port"),
+    ] = 8421,
+) -> None:
+    """Launch the web dashboard for logs and observability."""
+    from pano.ui.server import main as ui_main
+
+    ui_main(http_port=port, ws_port=ws_port)
 
 
 # ---- status ----

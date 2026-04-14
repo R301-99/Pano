@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pano Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --red: #f85149; --yellow: #d29922; --purple: #bc8cff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace; font-size: 13px; }
+  
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 20px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header .mode { display: flex; gap: 4px; }
+  header .mode button { background: none; border: 1px solid var(--border); color: var(--dim); padding: 4px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  header .mode button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  header .status { margin-left: auto; font-size: 12px; color: var(--dim); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .dot.on { background: var(--green); } .dot.off { background: var(--dim); }
+
+  .layout { display: flex; height: calc(100vh - 48px); }
+  
+  .sidebar { width: 200px; min-width: 200px; border-right: 1px solid var(--border); background: var(--surface); overflow-y: auto; }
+  .sidebar h3 { padding: 12px 12px 8px; font-size: 11px; text-transform: uppercase; color: var(--dim); letter-spacing: 1px; }
+  .gen-item { padding: 8px 12px; cursor: pointer; border-left: 3px solid transparent; display: flex; justify-content: space-between; align-items: center; }
+  .gen-item:hover { background: rgba(255,255,255,0.04); }
+  .gen-item.active { border-left-color: var(--accent); background: rgba(88,166,255,0.08); }
+  .gen-item .badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; }
+  .badge.ok { background: rgba(63,185,80,0.2); color: var(--green); }
+  .badge.fail { background: rgba(248,81,73,0.2); color: var(--red); }
+
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  
+  .timeline { flex: 1; overflow-y: auto; padding: 12px 16px; }
+  .event { padding: 6px 0; border-bottom: 1px solid rgba(48,54,61,0.5); display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .event:hover { background: rgba(255,255,255,0.02); }
+  .event .ts { color: var(--dim); min-width: 72px; font-size: 11px; flex-shrink: 0; }
+  .event .tag { padding: 1px 6px; border-radius: 4px; font-size: 11px; min-width: 80px; text-align: center; flex-shrink: 0; }
+  .tag.llm { background: rgba(188,140,255,0.15); color: var(--purple); }
+  .tag.tool { background: rgba(88,166,255,0.15); color: var(--accent); }
+  .tag.phase { background: rgba(210,153,34,0.15); color: var(--yellow); }
+  .tag.guardrail { background: rgba(248,81,73,0.15); color: var(--red); }
+  .tag.system { background: rgba(139,148,158,0.15); color: var(--dim); }
+  .event .msg { flex: 1; word-break: break-word; }
+  .event .dur { color: var(--dim); font-size: 11px; min-width: 50px; text-align: right; flex-shrink: 0; }
+  .success { color: var(--green); } .error { color: var(--red); }
+
+  .detail-panel { height: 240px; min-height: 100px; border-top: 1px solid var(--border); background: var(--surface); overflow-y: auto; padding: 12px 16px; }
+  .detail-panel h4 { font-size: 12px; color: var(--dim); margin-bottom: 8px; }
+  .detail-panel pre { white-space: pre-wrap; font-size: 12px; line-height: 1.5; color: var(--text); }
+
+  .empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--dim); font-size: 14px; }
+
+  .resize-handle { height: 4px; cursor: row-resize; background: var(--border); }
+  .resize-handle:hover { background: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Pano Dashboard</h1>
+  <div class="mode">
+    <button id="btn-live" class="active" onclick="setMode('live')">Live</button>
+    <button id="btn-hist" onclick="setMode('history')">History</button>
+  </div>
+  <div class="status">
+    <span class="dot off" id="ws-dot"></span>
+    <span id="ws-status">Connecting...</span>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="sidebar">
+    <h3>Generations</h3>
+    <div id="gen-list"></div>
+  </div>
+  <div class="main">
+    <div class="timeline" id="timeline">
+      <div class="empty" id="empty-msg">Waiting for events...</div>
+    </div>
+    <div class="resize-handle" id="resize"></div>
+    <div class="detail-panel" id="detail">
+      <h4>Detail</h4>
+      <pre id="detail-content">Click an event to view details.</pre>
+    </div>
+  </div>
+</div>
+
+<script>
+const WS_URL = `ws://${location.hostname}:8421`;
+let ws = null;
+let mode = 'live';
+let events = [];
+let selectedGen = null;
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    document.getElementById('ws-dot').className = 'dot on';
+    document.getElementById('ws-status').textContent = 'Connected';
+    ws.send(JSON.stringify({action: 'list_generations'}));
+  };
+  ws.onclose = () => {
+    document.getElementById('ws-dot').className = 'dot off';
+    document.getElementById('ws-status').textContent = 'Disconnected';
+    setTimeout(connect, 3000);
+  };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.type === '_generations') {
+      renderGenList(data.generations);
+    } else if (data.type === '_history') {
+      events = data.events || [];
+      renderTimeline();
+    } else if (data.type === '_trace') {
+      showTraceDetail(data.trace);
+    } else {
+      if (mode === 'live') {
+        events.push(data);
+        appendEvent(data);
+      }
+    }
+  };
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('btn-live').className = m === 'live' ? 'active' : '';
+  document.getElementById('btn-hist').className = m === 'history' ? 'active' : '';
+  if (m === 'live') {
+    events = [];
+    renderTimeline();
+  }
+}
+
+function renderGenList(gens) {
+  const el = document.getElementById('gen-list');
+  el.innerHTML = '';
+  for (const g of gens.slice().reverse()) {
+    const div = document.createElement('div');
+    div.className = 'gen-item' + (g === selectedGen ? ' active' : '');
+    div.innerHTML = `<span>Gen ${g}</span>`;
+    div.onclick = () => loadGen(g);
+    el.appendChild(div);
+  }
+}
+
+function loadGen(gen) {
+  selectedGen = gen;
+  setMode('history');
+  events = [];
+  renderTimeline();
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({action: 'load_history', generation: gen}));
+    ws.send(JSON.stringify({action: 'load_trace', generation: gen}));
+  }
+  document.querySelectorAll('.gen-item').forEach(el => {
+    el.className = el.textContent.includes(gen) ? 'gen-item active' : 'gen-item';
+  });
+}
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString('en-GB', {hour12: false}) + '.' + String(d.getMilliseconds()).padStart(3,'0').slice(0,2);
+}
+
+function tagClass(type) {
+  if (type.startsWith('llm')) return 'llm';
+  if (type.startsWith('tool')) return 'tool';
+  if (type === 'phase' || type === 'evolve_start' || type === 'evolve_end') return 'phase';
+  if (type === 'guardrail') return 'guardrail';
+  return 'system';
+}
+
+function eventSummary(ev) {
+  const d = ev.data || {};
+  switch(ev.type) {
+    case 'llm_call_start': return `LLM call → ${d.model || '?'} (msgs: ${d.message_count || '?'})`;
+    case 'llm_call_end': return `LLM done ${d.latency_ms}ms (${d.prompt_tokens}→${d.completion_tokens} tok)`;
+    case 'llm_call_error': return `LLM error: ${d.error || '?'}`;
+    case 'tool_call': return `${d.name}(${Object.entries(d.args||{}).map(([k,v])=>`${k}=${JSON.stringify(v).slice(0,40)}`).join(', ')})`;
+    case 'tool_result': return `${d.name} ${d.success ? '✓' : '✗'} ${d.duration_ms}ms`;
+    case 'phase': return `Phase: ${d.name} ${d.status}`;
+    case 'evolve_start': return `Evolution Gen${d.generation} start — ${d.hint || 'auto'}`;
+    case 'evolve_end': return `Evolution ${d.success ? '✓ success' : '✗ ' + (d.reason||'failed')}`;
+    case 'guardrail': return `Guardrail: ${d.type} ${d.count ? '('+d.count+')' : ''}`;
+    default: return JSON.stringify(d).slice(0, 120);
+  }
+}
+
+function renderTimeline() {
+  const tl = document.getElementById('timeline');
+  tl.innerHTML = '';
+  if (events.length === 0) {
+    tl.innerHTML = '<div class="empty">No events to display.</div>';
+    return;
+  }
+  for (const ev of events) {
+    tl.appendChild(createEventEl(ev));
+  }
+  tl.scrollTop = tl.scrollHeight;
+}
+
+function createEventEl(ev) {
+  const div = document.createElement('div');
+  div.className = 'event';
+  const tc = tagClass(ev.type);
+  const isErr = ev.type.includes('error') || (ev.data && ev.data.success === false);
+  const dur = ev.data && ev.data.duration_ms ? ev.data.duration_ms + 'ms' : (ev.data && ev.data.latency_ms ? ev.data.latency_ms + 'ms' : '');
+  div.innerHTML = `
+    <span class="ts">${fmtTime(ev.ts)}</span>
+    <span class="tag ${tc}">${ev.type.replace(/_/g,' ')}</span>
+    <span class="msg ${isErr ? 'error' : ''}">${escHtml(eventSummary(ev))}</span>
+    <span class="dur">${dur}</span>
+  `;
+  div.onclick = () => showDetail(ev);
+  return div;
+}
+
+function appendEvent(ev) {
+  const tl = document.getElementById('timeline');
+  const empty = document.getElementById('empty-msg');
+  if (empty) empty.remove();
+  tl.appendChild(createEventEl(ev));
+  tl.scrollTop = tl.scrollHeight;
+}
+
+function showDetail(ev) {
+  document.getElementById('detail-content').textContent = JSON.stringify(ev, null, 2);
+}
+
+function showTraceDetail(trace) {
+  if (!trace || !Object.keys(trace).length) return;
+  const lines = [];
+  lines.push(`Generation: ${trace.generation || '?'}`);
+  lines.push(`Outcome: ${trace.outcome || '?'}`);
+  lines.push(`Hint: ${trace.hint || ''}`);
+  if (trace.planner) lines.push(`\nPlanner Plan:\n${(trace.planner.plan || '').slice(0, 800)}`);
+  if (trace.coder) {
+    const c = trace.coder;
+    lines.push(`\nCoder: tools=${c.tool_calls_count} errors=${c.errors_count} time=${c.elapsed_seconds}s`);
+    lines.push(`Tool dist: ${JSON.stringify(c.tool_distribution)}`);
+    if (c.output_excerpt) lines.push(`Output: ${c.output_excerpt.slice(0,300)}`);
+  }
+  if (trace.reviewer) {
+    lines.push(`\nReviewer: ${trace.reviewer.verdict} — ${(trace.reviewer.reason||'').slice(0,200)}`);
+  }
+  document.getElementById('detail-content').textContent = lines.join('\n');
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// Resize handle
+const resizeHandle = document.getElementById('resize');
+const detail = document.getElementById('detail');
+let startY, startH;
+resizeHandle.addEventListener('mousedown', (e) => {
+  startY = e.clientY; startH = detail.offsetHeight;
+  const onMove = (e) => { detail.style.height = Math.max(60, startH - (e.clientY - startY)) + 'px'; };
+  const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+  document.addEventListener('mousemove', onMove);
+  document.addEventListener('mouseup', onUp);
+});
+
+connect();
+</script>
+</body>
+</html>

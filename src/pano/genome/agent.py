@@ -13,6 +13,7 @@ from typing import Any
 
 import litellm
 
+from pano.core.events import bus_emit
 from pano.genome.compress import compress_messages
 from pano.genome.guardrails import (
     DEFAULT_TOOL_BUDGET,
@@ -82,14 +83,33 @@ async def step(session: Session) -> StepResult:
             )
 
     if session.tool_calls_count >= tool_budget:
-        if not session._has_any_edit:
-            session._failure_reason = "budget_exhausted_no_edit"
-        session.last_response = (
-            f"已达到工具调用上限 ({tool_budget})。请总结已完成的修改。"
+        extend = await session.confirm(
+            f"工具预算已用完 ({session.tool_calls_count}/{tool_budget})，"
+            "是否追加 20 次？",
+            default=False,
         )
-        return StepResult.RESPONSE
+        if extend:
+            new_budget = min(tool_budget + 20, budget_max)
+            agent_cfg["tool_budget"] = new_budget
+            tool_budget = new_budget
+            if session.on_text:
+                session.on_text(f"  [budget] 用户确认追加 → {tool_budget}")
+        else:
+            if not session._has_any_edit:
+                session._failure_reason = "budget_exhausted_no_edit"
+            session.last_response = (
+                f"已达到工具调用上限 ({tool_budget})。请总结已完成的修改。"
+            )
+            return StepResult.RESPONSE
 
     schemas = EVOLUTION_TOOL_SCHEMAS if session.evolution_mode else TOOL_SCHEMAS
+
+    llm_t0 = __import__("time").monotonic()
+    bus_emit("llm_call_start", {
+        "model": config["model"],
+        "message_count": len(session.messages),
+        "turn": session.turns,
+    }, agent="coder" if session.evolution_mode else "agent")
 
     try:
         response = await litellm.acompletion(
@@ -103,13 +123,26 @@ async def step(session: Session) -> StepResult:
     except Exception as e:
         session.last_error = f"LLM 调用失败: {e}"
         session.errors_count += 1
+        bus_emit("llm_call_error", {"error": str(e)})
         return StepResult.ERROR
 
+    llm_latency = round((__import__("time").monotonic() - llm_t0) * 1000)
     choice = response.choices[0]
     usage = getattr(response, "usage", None)
+    prompt_tok = 0
+    comp_tok = 0
     if usage:
-        session.input_tokens += getattr(usage, "prompt_tokens", 0) or 0
-        session.output_tokens += getattr(usage, "completion_tokens", 0) or 0
+        prompt_tok = getattr(usage, "prompt_tokens", 0) or 0
+        comp_tok = getattr(usage, "completion_tokens", 0) or 0
+        session.input_tokens += prompt_tok
+        session.output_tokens += comp_tok
+
+    bus_emit("llm_call_end", {
+        "model": config["model"],
+        "latency_ms": llm_latency,
+        "prompt_tokens": prompt_tok,
+        "completion_tokens": comp_tok,
+    })
 
     msg = choice.message
 
@@ -135,20 +168,29 @@ async def step(session: Session) -> StepResult:
             tool_path = args.get("path", "")
             track_tool_call(session, fn.name, tool_path)
 
-            # Same-file read limit (evolution mode)
+            # Same-file read limit (evolution mode) — soft limit with confirm
             if fn.name == "read_file" and session.evolution_mode:
                 block_msg = check_same_file_reads(
                     session, tool_path, limit=same_file_limit
                 )
                 if block_msg:
-                    session.messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": block_msg,
-                    })
-                    session.errors_count += 1
-                    session._consecutive_errors += 1
-                    continue
+                    allow = await session.confirm(
+                        f"文件 '{tool_path}' 已读取 "
+                        f"{session._read_files.get(tool_path, 0)} 次，"
+                        "是否允许继续读取？",
+                        default=False,
+                    )
+                    if allow:
+                        pass  # proceed normally
+                    else:
+                        session.messages.append({
+                            "role": "tool",
+                            "tool_call_id": tool_call.id,
+                            "content": block_msg,
+                        })
+                        session.errors_count += 1
+                        session._consecutive_errors += 1
+                        continue
 
             # Repeat detection
             repeat_msg = check_repeat_pattern(session, fn.name, args, tool_path)
@@ -174,6 +216,15 @@ async def step(session: Session) -> StepResult:
                 })
                 continue
 
+            tool_t0 = __import__("time").monotonic()
+            bus_emit("tool_call", {
+                "name": fn.name,
+                "args": {k: (v[:80] if isinstance(v, str) and len(v) > 80 else v)
+                         for k, v in args.items()},
+                "call_index": session.tool_calls_count,
+                "budget": tool_budget,
+            }, agent="coder" if session.evolution_mode else "agent")
+
             result = await dispatch_tool(
                 fn.name,
                 args,
@@ -185,7 +236,16 @@ async def step(session: Session) -> StepResult:
                 budget_total=tool_budget,
             )
 
+            tool_dur = round((__import__("time").monotonic() - tool_t0) * 1000)
             is_error = result.startswith("ERROR:")
+
+            bus_emit("tool_result", {
+                "name": fn.name,
+                "success": not is_error,
+                "duration_ms": tool_dur,
+                "result_preview": result[:200],
+            }, agent="coder" if session.evolution_mode else "agent")
+
             if is_error:
                 session.errors_count += 1
                 session._consecutive_errors += 1
@@ -202,17 +262,29 @@ async def step(session: Session) -> StepResult:
                 "content": result,
             })
 
-            # Error circuit breaker
+            # Error circuit breaker — soft limit with confirm
             if session._consecutive_errors >= error_threshold:
-                session._failure_reason = "consecutive_errors"
-                session.messages.append({
-                    "role": "user",
-                    "content": (
-                        f"[系统] 连续 {error_threshold} 次工具调用失败。"
-                        "请停止当前方法，总结已完成的修改并结束。"
-                    ),
+                bus_emit("guardrail", {
+                    "type": "consecutive_errors",
+                    "count": session._consecutive_errors,
                 })
-                break
+                keep_going = await session.confirm(
+                    f"连续 {session._consecutive_errors} 次工具调用失败，"
+                    "是否继续尝试？",
+                    default=False,
+                )
+                if keep_going:
+                    session._consecutive_errors = 0
+                else:
+                    session._failure_reason = "consecutive_errors"
+                    session.messages.append({
+                        "role": "user",
+                        "content": (
+                            f"[系统] 连续 {error_threshold} 次工具调用失败。"
+                            "请停止当前方法，总结已完成的修改并结束。"
+                        ),
+                    })
+                    break
 
         # Post-batch cognitive checks (evolution mode)
         if session.evolution_mode:
@@ -223,6 +295,10 @@ async def step(session: Session) -> StepResult:
                 read_ratio_threshold=read_ratio_threshold,
             )
             if warnings:
+                bus_emit("guardrail", {
+                    "type": "cognitive_warnings",
+                    "warnings": warnings,
+                })
                 session.messages.append({
                     "role": "user",
                     "content": "\n".join(warnings),
@@ -255,12 +331,14 @@ async def run(
     on_text: Any = None,
     system_prompt: str | None = None,
     evolution_mode: bool = False,
+    confirm_callback: Any = None,
 ) -> dict[str, Any]:
     """Execute a single task: create Session -> loop step() -> return result."""
     session = Session(
         config=config,
         workspace=workspace,
         on_text=on_text,
+        confirm_callback=confirm_callback,
         evolution_mode=evolution_mode,
     )
 
