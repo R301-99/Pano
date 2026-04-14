@@ -70,3 +70,25 @@ def _is_duplicate(content: str, threshold: float = 0.85) -> bool:
         if similarity >= threshold:
             return True
     return False
+
+
+def search(keyword: str, n: int = 10) -> list[dict]:
+    """Search recent memory entries by substring match in content (case-insensitive).
+    
+    Args:
+        keyword: substring to search for in entry["content"]
+        n: maximum number of matching entries to return
+    
+    Returns:
+        List of matching memory entries, up to n items.
+    """
+    entries = load_recent(n * 5)  # Over-fetch to ensure enough candidates
+    results = []
+    keyword_lower = keyword.lower()
+    for entry in entries:
+        if "content" in entry and isinstance(entry["content"], str):
+            if keyword_lower in entry["content"].lower():
+                results.append(entry)
+                if len(results) >= n:
+                    break
+    return results
