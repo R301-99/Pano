@@ -1,8 +1,11 @@
-"""Tests for reviewer — JSON parsing, review result handling, and path normalization."""
+"""Tests for reviewer — JSON parsing, review result handling, path normalization."""
 
 from __future__ import annotations
 
+import pytest
+
 from pano.core.reviewer import (
+    PlanReviewResult,
     _extract_json,
     _normalize_genome_path,
     _parse_review_response,
@@ -121,3 +124,28 @@ def test_normalize_genome_path_absolute():
 
 def test_normalize_genome_path_core():
     assert _normalize_genome_path("src/pano/core/context.py") == "core/context.py"
+
+
+# ---- Plan review result ----
+
+
+def test_plan_review_result_default():
+    r = PlanReviewResult(feasible=True)
+    assert r.feasible is True
+    assert r.concerns == ""
+    assert r.suggestion == ""
+
+
+def test_plan_review_result_infeasible():
+    r = PlanReviewResult(feasible=False, concerns="too risky", suggestion="try another way")
+    assert r.feasible is False
+    assert "risky" in r.concerns
+
+
+@pytest.mark.asyncio
+async def test_review_plan_disabled():
+    from pano.core.reviewer import review_plan
+
+    config = {"reviewer": {"plan_review_enabled": False}}
+    result = await review_plan(plan="anything", hint="x", config=config)
+    assert result.feasible is True

@@ -90,6 +90,9 @@ async def plan_task(
             "Coder 的 workspace 是 src/pano/ 目录。"
             "请给出精确的 read_file → edit_file 步骤。"
         )
+        failure_section = _build_failure_awareness()
+        if failure_section:
+            prompt_parts.append(failure_section)
 
     messages = [
         {"role": "system", "content": PLANNER_SYSTEM + "\n\n" + context},
@@ -140,6 +143,17 @@ workspace: src/pano/（所有路径相对于此目录）
 
 **如果你在前 20 次调用中没有执行任何 edit_file，本次进化必定失败。**
 """
+
+
+def _build_failure_awareness() -> str:
+    """Load and format recent failure patterns for Planner context."""
+    try:
+        from pano.core.evo_utils import format_failure_patterns, load_failure_patterns
+
+        patterns = load_failure_patterns(n=10)
+        return format_failure_patterns(patterns)
+    except Exception:
+        return ""
 
 
 async def invoke_coder(

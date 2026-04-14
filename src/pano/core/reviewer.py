@@ -93,6 +93,87 @@ tweaks 中 file 使用相对于 src/pano/ 的路径，例如：
 """
 
 
+@dataclass
+class PlanReviewResult:
+    """Result of a plan feasibility pre-review."""
+
+    feasible: bool
+    concerns: str = ""
+    suggestion: str = ""
+
+
+PLAN_REVIEW_SYSTEM = """\
+# 你是 Plan Reviewer — 快速可行性审阅
+
+你在 Coder 执行前审阅 Planner 的方案，判断是否可行。
+
+## 审阅维度
+1. **目标清晰**: 方案是否明确说明了要修改什么
+2. **路径正确**: 提到的文件和函数是否存在于项目中
+3. **预算合理**: 步骤数是否在 Coder 40 次工具预算内可完成
+4. **风险可控**: 是否有破坏核心功能或引入循环依赖的风险
+
+## 输出（JSON）
+```json
+{"feasible": true/false, "concerns": "简述问题", "suggestion": "改进建议"}
+```
+
+- feasible=true: 方案基本可行，可以继续
+- feasible=false: 方案有严重问题，应拒绝并重新规划
+- concerns 为空字符串表示无问题
+- 只输出 JSON
+"""
+
+
+async def review_plan(
+    *,
+    plan: str,
+    hint: str,
+    config: dict[str, Any],
+) -> PlanReviewResult:
+    """Quick feasibility review of Planner's plan before Coder executes.
+
+    Lightweight check: only rejects plans with obvious fatal flaws.
+    Defaults to feasible=True on failure (avoid blocking pipeline).
+    """
+    reviewer_cfg = config.get("reviewer", {})
+    if not reviewer_cfg.get("plan_review_enabled", True):
+        return PlanReviewResult(feasible=True)
+
+    resolved = _resolve_model(config)
+    context = build_full_context(config)
+
+    prompt = (
+        f"## Planner 方案\n\n{plan[:3000]}\n\n"
+        f"## 原始 hint\n\n{hint}\n\n"
+        "请判断此方案是否可行。"
+    )
+    messages = [
+        {"role": "system", "content": PLAN_REVIEW_SYSTEM + "\n\n" + context},
+        {"role": "user", "content": prompt},
+    ]
+
+    try:
+        response = await litellm.acompletion(
+            model=resolved["model"],
+            messages=messages,
+            api_key=resolved["api_key"],
+            api_base=resolved["api_base"],
+            timeout=60,
+        )
+        content = response.choices[0].message.content or ""
+        data = _extract_json(content)
+        if data is None:
+            return PlanReviewResult(feasible=True)
+        return PlanReviewResult(
+            feasible=data.get("feasible", True),
+            concerns=data.get("concerns", ""),
+            suggestion=data.get("suggestion", ""),
+        )
+    except Exception:
+        return PlanReviewResult(feasible=True, concerns="审阅调用失败，默认通过")
+
+
 async def review(
     *,
     diff: str,

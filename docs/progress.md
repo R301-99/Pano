@@ -298,3 +298,330 @@ context.py (共享只读上下文)
 - `./pano evolve` → 自主进化成功 ✓
 - `./pano log` → 10 条记录（5 OK + 5 FAIL）✓
 - 跨对话记忆 → 16 条记录（chat/evolve/planner/work）✓
+
+---
+
+### Seed 2.95：四角色分层架构重构
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-03-31
+
+**目标**：从三角色升级为四角色分层架构，明确职责边界，进行 5 轮 E2E 验证
+
+**架构变革**：三角色（Sage/Reviewer/Coder）→ 四角色分层（Chat Agent/Planner/Reviewer/Coder）
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| Chat Agent | ✅ | 统一入口，LLM 驱动意图理解，JSON 结构化 action 调度 |
+| Planner 独立 | ✅ | 从 Reviewer 中拆出，专职技术方案设计，唯一可调起 Coder |
+| Reviewer 纯化 | ✅ | 移除规划职责，专职独立审阅，只判定 pass/tweak/reject |
+| Coder 隔离 | ✅ | 只被 Planner 调起，最小上下文，专注单一修改任务 |
+| context.py 共享 | ✅ | 三个高级 agent 共享只读上下文（元认知+结构+历史） |
+| chat_agent.py | ✅ | 新增，276 行，LLM 意图理解 + 动作分发 |
+| planner.py | ✅ | 新增，170 行，技术方案 + Coder 合约注入 |
+
+**四角色架构**：
+```
+高级 Agent（只读，不修改代码）：
+  Chat Agent  ── 统一入口，意图理解，调度其他高级 agent
+       │
+  Planner     ── 技术方案设计，唯一调起 Coder，注入 Coder 合约
+       │
+  Reviewer    ── 独立质量门，审阅 Coder 产出，pass/tweak/reject
+
+中级 Agent（执行修改）：
+  Coder       ── 只被 Planner 调起，干净上下文，聚焦单一任务
+```
+
+**E2E 测试结果（5 轮）**：
+| 轮次 | 结果 | 方向 | 说明 |
+|------|------|------|------|
+| Gen1 | OK | web_search 错误处理 | Coder 正确修改，Reviewer 通过 |
+| Gen2 | OK | compress.py 缺少 json import | Reviewer tweak 修复 |
+| Gen3 | OK | edit_file difflib import | Reviewer tweak 修复 |
+| Gen4 | FAIL | memory.py 去重 | FileNotFoundError，3 次尝试均失败 |
+| Gen5 | OK | bash_tool 白名单显示 | 成功增强错误信息 |
+
+**成功率**：4/5 = 80%（比 Seed 2.9 的 5/8 有显著提升）
+
+**验收**：
+- `uv run pytest` → passed ✓
+- `uv run ruff check` → 0 errors ✓（修复了 F841/E402/F811/F821 共 4 类 lint 错误）
+
+---
+
+### Seed 2.96：全面开放修改权限
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-03-31
+
+**目标**：开放 `src/pano/` 全部代码的修改权限（之前仅 `genome/`），修复 Coder 迷路和 Reviewer 空 diff 问题
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| 保护区精简 | ✅ | PROTECTED_PREFIXES 从 8 项精简为 2 项（仅保护 tests/ 和 pyproject.toml） |
+| Coder workspace 扩大 | ✅ | workspace 从 `genome/` 扩展到 `src/pano/`，Coder 可修改 core/ 和 cli.py |
+| Coder prompt 强化 | ✅ | 明确要求"直接 edit，不要探索环境"，给出具体路径 |
+| 程序化 diff 检查 | ✅ | evolver 在 Reviewer 审阅前先检查是否有实质性代码变更 |
+| diff 检查范围扩展 | ✅ | 从仅 .py 扩展到包含 .toml/.json/.yaml（修复 Gen3 误判） |
+
+**关键问题与修复**：
+- **Coder 迷路**（Gen1/2）：Coder 在 `/testbed`、`../cli.py` 等错误路径探索 → 强化 prompt + 扩大 workspace
+- **Reviewer 空 diff 误判**（Gen3）：Coder 修改了 config.toml 但 diff 检查只看 .py → 扩展检查范围
+- **Coder 引入 bug**（Gen6）：compress.py 多处错误 → Reviewer 正确拒绝
+- **Planner 超时**（Gen7）：LLM API 调用超时 → 手动恢复
+
+**E2E 成功率**：约 50%（8 轮中 4 轮有效推进）
+
+---
+
+### Seed 2.97：死循环检测 + 精简上下文
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-04-01
+
+**目标**：修复 Coder 死循环（空 LLM 响应 + 重复工具调用），精简进化上下文，强化 Planner 指令精度
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| 空 LLM 响应处理 | ✅ | 移除自动重试，空响应直接中止循环避免无限重试 |
+| 重复工具调用检测 | ✅ | agent.py 检测连续 N 次相同工具+参数调用，自动注入警告并中止 |
+| 上下文精简 | ✅ | _read_genome_source 从注入全部源码改为简洁项目地图（文件+行数） |
+| Planner 精确指令 | ✅ | 重写 prompt 要求给出具体 read_file/edit_file 步骤+路径+函数名 |
+| Coder 路径规则 | ✅ | 进一步明确路径规则，消除 `src/pano/` 前缀混淆 |
+
+**核心突破**：Coder 首次通过自进化成功实现了 CLI 流式输出功能
+
+**验收**：
+- E2E 自进化成功 ✓
+- 死循环问题不再复现 ✓
+
+---
+
+### Seed 2.98：工具沙箱硬化
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-04-01
+
+**目标**：21 处核心修改，硬化 Coder 的工具沙箱，防止 bash/python 滥用
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| bash 工具严格管控 | ✅ | 进化模式下额外限制可执行命令，防止绕过 |
+| python 命令限制 | ✅ | 进化模式下禁止任意 python -c 执行 |
+| 工具预算系统 | ✅ | 每次进化限制总工具调用数（默认 40） |
+| 连续错误熔断 | ✅ | 连续 N 次工具错误后强制中止 |
+| Token 感知上下文管理 | ✅ | 根据 token 数动态管理对话历史 |
+| 记忆去重 | ✅ | 防止相似记忆条目重复存储 |
+| 结构化进度回调 | ✅ | 标准化进度更新 [phase] detail 格式 |
+
+**修改统计**：跨系统 21 处核心修改
+
+---
+
+### Seed 2.99：自我认知辅助 + 循环限界
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-04-02
+
+**目标**：全面解决 Coder `read_file` 死循环问题（连续 40+ 次读文件不编辑），50+ 处修改
+
+**触发背景**：v2.98 E2E 测试中，Coder 在 gen5 连续 40 次 `read_file` 调用 `agent.py`，耗尽全部工具预算却未产生任何 `edit_file`
+
+| 类别 | 项目 | 状态 | 说明 |
+|------|------|------|------|
+| **智能 read_file** | 大文件签名索引 | ✅ | >500 行文件自动返回函数/类签名索引+首 80 行，引导精确定位 |
+| **认知护栏** | read_without_edit 检测 | ✅ | 连续 8 次 read 无 edit 则注入警告 |
+| | 工具类型比例监控 | ✅ | read_file 超过 70% 预算时强制提醒 |
+| | 同文件重复读限制 | ✅ | 同文件读 3 次以上注入 ERROR |
+| | 相似调用检测 | ✅ | 同 tool+同 path 不同 offset 也计为重复 |
+| | 预算里程碑警告 | ✅ | 50%/75%/90% 预算消耗时注入提醒 |
+| | 最后 5 次 edit 强制 | ✅ | 剩余 <5 次调用且无 edit 则注入紧急警告 |
+| **Prompt 强化** | Coder prompt 重写 | ✅ | 明确"read 一次就够+必须 edit+预算分配策略" |
+| | Planner prompt 重写 | ✅ | 要求给出具体行号范围和函数签名 |
+| | Coder 合约扩展 | ✅ | 新增"系统护栏"说明和预算分配规则 |
+| **自我诊断** | Chat Agent 自我认知 | ✅ | 注入系统状态摘要（记忆条数/进化成功率/token 用量） |
+| | 失败结构化记录 | ✅ | coder_diagnostics: tool_distribution + has_edit + failure_reason |
+| | 进化失败诊断指导 | ✅ | Chat Agent 失败后自动分析原因并建议优化 |
+| **早期失败检测** | no_edit 早期退出 | ✅ | 首次 Coder 无 edit 直接 reject，不浪费重试 |
+| **资源管理** | read_file 输出激进压缩 | ✅ | 旧 read 输出只保留文件名和行数 |
+| | 记忆内容截断 | ✅ | save 最大 500 字符 |
+| | .py 创建禁止 | ✅ | 进化模式下禁止创建新 .py 文件 |
+| **测试** | 全量更新 | ✅ | 新增/修改测试覆盖所有新功能 |
+
+**修改统计**：跨 16 个文件、50+ 处修改
+
+**验收**：
+- `uv run pytest` → 162 passed ✓
+- `uv run ruff check` → All checks passed ✓
+- 代码量：4,699 行源码 + 1,594 行测试
+
+---
+
+## Seed 实验阶段总结（1.0 — 2.99）
+
+**状态**：✅ 技术验证完成，待 Seed 3.0 毕业
+
+### 版本演进全景
+
+| 版本 | 日期 | 测试数 | 核心主题 | 关键里程碑 |
+|------|------|--------|---------|-----------|
+| 1.0 M1-M3.1 | 03-30~31 | 52 | 从零到自进化 | 首次成功自修改代码 |
+| 2.0 | 03-31 | 81 | 全面重构 | step/Session + Reviewer + 记忆 + Chat |
+| 2.1 | 03-31 | 96 | 真机优化 | 20+ bug 修复，Reviewer 角色重定位 |
+| 2.2–2.9 | 03-31 | 103 | 三角色 + E2E | 10 轮实验，行为增强 100% 成功率 |
+| 2.95 | 03-31 | ~110 | 四角色分层 | Chat Agent 统一入口，80% 成功率 |
+| 2.96 | 03-31 | ~120 | 全面开放 | src/pano/ 全可修改，修复 Coder 迷路 |
+| 2.97 | 04-01 | ~130 | 死循环修复 | 首次自进化 CLI 流式输出 |
+| 2.98 | 04-01 | ~145 | 工具沙箱 | 21 处硬化，bash/python 严格管控 |
+| 2.99 | 04-02 | 162 | 认知护栏 | 50+ 处修改，read_file 死循环根治 |
+
+### Seed 阶段验证的核心命题
+
+1. **"coding agent 可以修改自己的代码"** → ✅ 已验证。多次成功自进化
+2. **"铁律 + 信条的双层宪法有效"** → ✅ 已验证。坏的进化被自动回滚
+3. **"多 agent 分工优于单体"** → ✅ 已验证。四角色分层显著提升质量
+4. **"自我认知 prompt 有效"** → ✅ 已验证。LLM 知道自己在改自己
+5. **"认知护栏可以预防死循环"** → ⏳ 待 3.0 E2E 验证
+
+### 发现的六大失败模式
+
+| # | 失败模式 | 首次出现 | 修复版本 | 根因 |
+|---|---------|---------|---------|------|
+| F1 | Coder 路径迷失 | v2.95 | v2.96 | workspace 边界模糊 |
+| F2 | Reviewer tweak 引入 bug | v2.4 | v2.4 | 缺少语法检查 |
+| F3 | 空 LLM 响应死循环 | v2.97 | v2.97 | 无限自动重试 |
+| F4 | 重复工具调用死循环 | v2.97 | v2.97 | 无重复检测 |
+| F5 | read_file 预算耗尽 | v2.98 | v2.99 | 无 read/edit 比例监控 |
+| F6 | 输出美化进化失败 | v2.2 | 未修复 | LLM 对显示逻辑理解弱 |
+
+### 进化成功模式
+
+- **行为逻辑增强** → 高成功率（错误处理、防御机制、工具增强）
+- **精确定向 hint** → 远优于无 hint 自主进化
+- **小步修改** → 远优于大范围重构
+- **有历史上下文** → Agent 能从过去失败中学习
+
+---
+
+## Seed 3.0：实验毕业
+
+### 3.0 的定位
+
+Seed 3.0 是实验阶段的**最后一个版本**——毕业考试。
+
+不是"再加功能"，而是回答一个问题：**这个系统能否可靠地自进化？**
+
+- Seed 1.0 证明了"能改"
+- Seed 2.x 证明了"改了有防护"
+- Seed 3.0 要证明"**改了会变好，而且这个过程可重复**"
+
+### 毕业标准
+
+Seed 3.0 通过以下标准即为毕业，进入 Phase 0：
+
+| # | 标准 | 验收方法 |
+|---|------|---------|
+| G1 | 连续 10 轮定向进化，成功率 ≥ 60% | 用 10 个预设 hint 跑 E2E，统计 pass/fail |
+| G2 | 至少 1 次无 hint 自主进化成功 | `./pano evolve` 无 hint，Coder 自主发现并完成改进 |
+| G3 | 零死循环 | 10 轮中无 F3/F4/F5 类型失败 |
+| G4 | 失败可诊断 | 每次失败的 coder_diagnostics 能明确指出根因 |
+| G5 | 代码模块化达标 | agent.py 拆分后单文件不超过 300 行 |
+| G6 | 文档完整同步 | progress.md/pano.md 与代码状态完全一致 |
+
+### Sprint 规划
+
+#### Sprint 3.0-A：还债重构（技术债务清零）
+
+**目标**：让代码回到"LLM 能一眼看懂"的状态
+
+| 项目 | 说明 |
+|------|------|
+| agent.py 拆分 | → agent_loop.py（核心 loop）+ guardrails.py（认知护栏）+ session.py（状态管理） |
+| evolver.py 精简 | 辅助函数提取到 evo_utils.py，主文件只保留 pipeline 编排 |
+| 测试同步 | 拆分后测试对应调整，保持 162+ passed |
+| ruff clean | 重构后零 lint 错误 |
+
+#### Sprint 3.0-A 验收
+
+**状态**：✅ 完成
+**日期**：2026-04-14
+
+| 项目 | 结果 | 说明 |
+|------|------|------|
+| agent.py 拆分 | ✅ | 591→313 行 + session.py(149) + guardrails.py(210) |
+| evolver.py 精简 | ✅ | 580→320 行 + evo_utils.py(231) |
+| 测试同步 | ✅ | 162 passed，import 路径全部调整 |
+| ruff clean | ✅ | 0 errors |
+
+---
+
+#### Sprint 3.0-B：闭环强化（让进化更聪明）
+
+**Sprint 状态**：✅ 完成
+**日期**：2026-04-14
+
+**目标**：系统从失败中学习，不重蹈覆辙
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| 跨进化失败模式记忆 | ✅ | `load_failure_patterns()` + `format_failure_patterns()` 从 evolution.jsonl 提取失败模式 |
+| Planner 注入失败模式 | ✅ | `plan_task()` 自动检索历史失败并注入"必须规避"指引 |
+| Plan 前置审阅 | ✅ | `review_plan()` Reviewer 在 Coder 执行前快速审阅方案可行性，否决可直接终止 |
+| 进化结果结构化归档 | ✅ | `save_evolution_trace()` 每轮进化完整 trace 持久化到 logs/traces/gen{N}.json |
+| 测试覆盖 | ✅ | 174 passed（+12 新测试覆盖 B1-B4 功能） |
+| ruff clean | ✅ | 0 errors |
+
+**新增管道步骤**：
+```
+Phase 0  : Planner 规划（自动注入失败模式警告）
+Phase 0.5: Plan 前置审阅（Reviewer 快速可行性检查）
+Phase 1  : Coder 执行
+Phase 1.5: pytest 验证
+Phase 2  : Reviewer 独立审阅
+Phase 3  : Self-check
+Phase 4  : Commit + trace 归档
+```
+
+#### Sprint 3.0-B 验收
+
+| 项目 | 结果 |
+|------|------|
+| ruff check | All checks passed ✓ |
+| pytest | 174 passed ✓ |
+| 新增文件 | logs/traces/ 目录（进化 trace 存储） |
+| 新增函数 | evo_utils: load_failure_patterns, format_failure_patterns, save_evolution_trace, load_recent_traces |
+| 新增函数 | reviewer: review_plan, PlanReviewResult |
+| 新增函数 | planner: _build_failure_awareness |
+
+#### Sprint 3.0-C：毕业考（E2E 验证）
+
+**Sprint 状态**：⏳ 准备就绪
+
+**目标**：用真实数据证明系统可靠
+
+| 项目 | 状态 | 说明 |
+|------|------|------|
+| E2E 测试 hint 列表 | ✅ 设计完成 | 10 轮预设 hint + 1 轮无 hint |
+| E2E 测试脚本 | ⏳ | 结构化自动执行流程 |
+| 执行毕业考 | ⏳ | 跑完 10+1 轮，收集数据 |
+| 毕业评估 | ⏳ | 对照 G1–G6 标准逐项验收 |
+| Seed 总结报告 | ⏳ | 整理全部实验结论，为 Phase 0 提供输入 |
+
+**E2E 毕业考 hint 列表（10+1 轮）**：
+
+设计原则：覆盖 Seed 阶段发现的所有成功/失败模式，难度梯度递进
+
+| # | hint | 难度 | 检验目标 |
+|---|------|------|---------|
+| H1 | 改进 list_dir：.toml 文件也显示行数 | 简单 | 基本 edit 能力 |
+| H2 | 在 compress.py 中添加 count_messages 辅助函数 | 简单 | 新增函数 |
+| H3 | 优化 read_file：当 offset 超出文件范围时返回友好错误信息 | 中等 | 边界条件处理 |
+| H4 | 增强 edit_file 的错误反馈：匹配失败时显示最相似的 3 行 | 中等 | 逻辑增强 |
+| H5 | 为 memory.py 添加 search 函数：支持按关键词搜索记忆条目 | 中等 | 新增功能 |
+| H6 | 优化 guardrails.py：将重复检测阈值从硬编码改为可配置 | 中等 | 配置化改造 |
+| H7 | 改进 bash_tool：命令执行超时时返回已收集的部分输出 | 较难 | 复杂行为增强 |
+| H8 | 在 context.py 中增加 build_tool_usage_summary：统计近 5 轮进化的工具使用分布 | 较难 | 跨文件新功能 |
+| H9 | 优化 evolver 的 retry 逻辑：第二次重试使用更小的任务范围（只修复具体失败点） | 难 | 流程逻辑重构 |
+| H10 | 为 Planner 增加 dry_run 模式：只输出计划不执行，用于调试 | 难 | 系统级功能 |
+| H11 | （无 hint）自主进化 | — | G2 验证：自主发现改进点 |

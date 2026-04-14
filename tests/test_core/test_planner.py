@@ -49,3 +49,36 @@ def test_coder_contract_has_guardrails():
     from pano.core.planner import _CODER_CONTRACT
     assert "护栏" in _CODER_CONTRACT or "同一文件" in _CODER_CONTRACT
     assert "预算" in _CODER_CONTRACT
+
+
+def test_build_failure_awareness_empty(tmp_path):
+    """v3.0: Returns empty string when no failures exist."""
+    from unittest.mock import patch
+
+    from pano.core.planner import _build_failure_awareness
+
+    log = tmp_path / "evolution.jsonl"
+    with patch("pano.core.evo_utils.EVOLUTION_LOG", log):
+        result = _build_failure_awareness()
+    assert result == ""
+
+
+def test_build_failure_awareness_with_failures(tmp_path):
+    """v3.0: Returns failure pattern section when failures exist."""
+    import json
+    from unittest.mock import patch
+
+    from pano.core.planner import _build_failure_awareness
+
+    log = tmp_path / "evolution.jsonl"
+    log.write_text(
+        json.dumps({
+            "generation": 1, "test_passed": False, "reverted": True,
+            "hint": "optimize read_file",
+            "coder_diagnostics": {"has_edit": False, "failure_reason": "dead loop"},
+        }) + "\n"
+    )
+    with patch("pano.core.evo_utils.EVOLUTION_LOG", log):
+        result = _build_failure_awareness()
+    assert "历史进化失败模式" in result
+    assert "Gen1" in result
