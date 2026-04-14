@@ -1,0 +1,20 @@
+{
+  "hint_id": "H10",
+  "hint": "为 Planner 增加 dry_run 模式：只输出计划不执行，用于调试",
+  "difficulty": "难",
+  "target": "系统级功能",
+  "success": false,
+  "generation": 17,
+  "elapsed_seconds": 38.9,
+  "plan_rejected": true,
+  "reviewer_verdict": "",
+  "error": "",
+  "progress_log": [
+    "  [planner] 规划中...",
+    "  [planner] ### 任务理解   为 `core/planner.py` 中的 `plan_task` 函数增加 `dry_run: bool = False` 参数，并在调用链中透传至 `invoke_coder`，使 Planner 在 `dry_...",
+    "  [plan-review] 方案可行性审阅中...",
+    "  [plan-review] 步骤12的 edit_file 操作被截断（'dry_' 不完整），且未处理 config 中 dry_run 的提取逻辑；cli.py 中需从 config 提取 dry_run，但方案未说明 co",
+    "  [plan-review] 否决 ✗ — 补全 cli.py 的 edit：将 replace 改为 '    dry_run = config.get(\"dry_run\", False)\\n    result = await plan_t",
+    "  [plan-review] 方案被否决，终止进化"
+  ]
+}
