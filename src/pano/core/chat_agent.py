@@ -103,8 +103,10 @@ async def chat_agent_decide(
     from pano.config import PanoSettings
 
     settings = PanoSettings()
-    reviewer_cfg = config.get("reviewer", {})
-    model_preset = reviewer_cfg.get("model_preset", "qwen-plus")
+    model_preset = config.get("chat_agent", {}).get(
+        "model_preset",
+        config.get("reviewer", {}).get("model_preset", "qwen-plus"),
+    )
     resolved = settings.resolve_model(model_preset)
 
     context = build_full_context(config)
@@ -180,34 +182,9 @@ def _parse_chat_action(content: str, original_msg: str) -> dict[str, Any]:
 
 def _extract_json_from_text(text: str) -> dict | None:
     """Extract JSON from text that may contain markdown fences."""
-    import re
+    from pano.core.reviewer import _extract_json
 
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    m = re.search(r"```(?:json)?\s*\n(.*?)\n\s*```", text, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(1).strip())
-        except json.JSONDecodeError:
-            pass
-
-    start = text.find("{")
-    if start != -1:
-        depth = 0
-        for i in range(start, len(text)):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    try:
-                        return json.loads(text[start : i + 1])
-                    except json.JSONDecodeError:
-                        break
-    return None
+    return _extract_json(text)
 
 
 def _build_self_awareness(
@@ -250,11 +227,8 @@ def _build_self_awareness(
         parts.append("- 当前对话: 新会话")
 
     try:
-        from pathlib import Path
-        evo_log = (
-            Path(__file__).parent.parent.parent.parent
-            / "logs" / "evolution.jsonl"
-        )
+        from pano import PROJECT_ROOT
+        evo_log = PROJECT_ROOT / "logs" / "evolution.jsonl"
         if evo_log.exists():
             lines = evo_log.read_text().strip().splitlines()
             total = len(lines)

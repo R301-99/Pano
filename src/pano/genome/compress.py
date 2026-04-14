@@ -306,8 +306,8 @@ def compress_messages(messages: list[dict], config: dict[str, Any]) -> list[dict
 def _ensure_tool_pair_integrity(messages: list[dict]) -> list[dict]:
     """Ensure tool responses have their corresponding tool_call messages.
 
-    v2.99: Also handles orphaned assistant messages with tool_calls
-    that have no following tool responses (drops them to avoid API errors).
+    Drops: leading orphan tool messages, trailing assistant with tool_calls
+    that have no corresponding tool responses anywhere after them.
     """
     if not messages:
         return messages
@@ -321,16 +321,22 @@ def _ensure_tool_pair_integrity(messages: list[dict]) -> list[dict]:
 
     result = messages[first_valid:] if first_valid > 0 else list(messages)
 
-    if result and result[-1].get("tool_calls"):
+    cleaned: list[dict] = []
+    for i, msg in enumerate(result):
+        if not msg.get("tool_calls"):
+            cleaned.append(msg)
+            continue
         expected_ids = {
             tc.get("id") or tc.get("tool_call_id", "")
-            for tc in result[-1].get("tool_calls", [])
+            for tc in msg.get("tool_calls", [])
         }
-        following_tool_ids = set()
-        for msg in result:
-            if msg.get("role") == "tool":
-                following_tool_ids.add(msg.get("tool_call_id", ""))
-        if expected_ids and not expected_ids.intersection(following_tool_ids):
-            result = result[:-1]
+        expected_ids.discard("")
+        following_ids = {
+            m.get("tool_call_id", "")
+            for m in result[i + 1:]
+            if m.get("role") == "tool"
+        }
+        if expected_ids and expected_ids.intersection(following_ids):
+            cleaned.append(msg)
 
-    return result
+    return cleaned

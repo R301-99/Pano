@@ -4,7 +4,7 @@ Four iron laws, all code-enforced:
 1. Modifications must be revertible (handled by evolver via git snapshot)
 2. pytest must pass after modifications
 3. Agent must be able to self-check (start + complete a minimal task)
-4. Protected area (core/) must not be touched
+4. Protected files (tests/, pyproject.toml) must not be touched
 
 Split into two phases for multi-attempt evolution:
   check_quick() — fast: pytest + protected area (used per attempt)
@@ -14,12 +14,10 @@ Split into two phases for multi-attempt evolution:
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 from typing import Any
 
+from pano import PROJECT_ROOT
 from pano.core.git_ops import changed_files_from
-
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 
 PROTECTED_PREFIXES = (
     "tests/",

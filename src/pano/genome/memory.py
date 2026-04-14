@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import datetime
 import json
-from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+from pano import PROJECT_ROOT
+
 MEMORY_LOG = PROJECT_ROOT / "logs" / "memory.jsonl"
 
 

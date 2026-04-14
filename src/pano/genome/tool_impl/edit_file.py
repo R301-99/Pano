@@ -339,26 +339,34 @@ async def edit_file_tool(
         )
 
     if len(positions) > 1:
-        # Initialize content_lines for multi-match error feedback
         content_lines = content.splitlines()
-        
+
+        def _char_offset_to_line(offset: int) -> int:
+            return content[:offset].count("\n") + 1
+
         context = "\n\n候选位置详情:\n"
-        for i, line_num in enumerate(positions[:5], 1):  # Show up to 5 candidates
-            snippet_start = max(0, line_num - 3)
-            snippet_end = min(len(content_lines), line_num + len(search.splitlines()))
+        for i, char_pos in enumerate(positions[:5], 1):
+            line_num = _char_offset_to_line(char_pos)
+            snippet_start = max(0, line_num - 2)
+            snippet_end = min(
+                len(content_lines), line_num + len(search.splitlines()) + 1
+            )
             lines_block = [
-                f"第 {j+1} 行: {content_lines[j].rstrip()}"
+                f"第 {j + 1} 行: {content_lines[j].rstrip()}"
                 for j in range(snippet_start, snippet_end)
             ]
             context += f"\n{i}. 第 {line_num} 行附近:\n"
             context += "\n".join(f"   {ln}" for ln in lines_block)
-        
+
         if len(positions) > 5:
             context += f"\n... (还有 {len(positions) - 5} 个匹配未显示)"
-        
+
         return ToolResult(
             success=False,
-            error=f"精确匹配到 {len(positions)} 处，请提供更多上下文以唯一定位。{context}",
+            error=(
+                f"精确匹配到 {len(positions)} 处，"
+                f"请提供更多上下文以唯一定位。{context}"
+            ),
         )
 
     # Single exact match

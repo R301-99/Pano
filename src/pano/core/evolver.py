@@ -81,6 +81,7 @@ async def evolve(
         }
 
     # --- Phase 0.5: Plan pre-review (Reviewer checks feasibility) ---
+    plan_review: dict[str, Any] | None = None
     if task_plan and task_plan != hint:
         plan_review = await _pre_review_plan(
             plan=task_plan, hint=hint, config=config, on_text=on_text,

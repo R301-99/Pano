@@ -124,12 +124,10 @@ def inject_memory(session: Session) -> None:
     memory_text = "\n\n## 跨对话记忆\n\n"
     char_budget = 3000
     used = 0
-    for m in snippets:
+    for i, m in enumerate(snippets):
         line = f"- [{m.get('source', '?')}] {m.get('content', '')}\n"
         if used + len(line) > char_budget:
-            memory_text += (
-                f"... (还有 {len(snippets) - snippets.index(m)} 条记忆未显示)\n"
-            )
+            memory_text += f"... (还有 {len(snippets) - i} 条记忆未显示)\n"
             break
         memory_text += line
         used += len(line)

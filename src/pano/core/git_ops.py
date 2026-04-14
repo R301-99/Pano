@@ -7,19 +7,35 @@ from __future__ import annotations
 
 import logging
 import subprocess
-from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+from pano import PROJECT_ROOT
+
 _log = logging.getLogger(__name__)
 
 
 def _run(
     cmd: str, *, check: bool = False
 ) -> subprocess.CompletedProcess[str]:
-    """Run a git command in the project root."""
+    """Run a git command string in the project root (shell mode)."""
     result = subprocess.run(
         cmd,
         shell=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        cwd=PROJECT_ROOT,
+    )
+    if result.returncode != 0 and check:
+        _log.warning("git command failed: %s\nstderr: %s", cmd, result.stderr)
+    return result
+
+
+def _run_list(
+    cmd: list[str], *, check: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Run a git command as list (no shell injection risk)."""
+    result = subprocess.run(
+        cmd,
         capture_output=True,
         text=True,
         timeout=30,
@@ -47,11 +63,13 @@ def snapshot(tag: str) -> str:
 def commit(message: str) -> str:
     """Stage all changes and commit. Returns the new commit SHA."""
     _run("git add -A")
-    safe_msg = message.replace('"', "'")
-    r = _run(f'git -c commit.gpgsign=false commit -m "{safe_msg}"')
+    r = _run_list(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-m", message]
+    )
     if r.returncode != 0:
-        _run(
-            f'git -c commit.gpgsign=false commit --allow-empty -m "{safe_msg}"'
+        _run_list(
+            ["git", "-c", "commit.gpgsign=false", "commit",
+             "--allow-empty", "-m", message]
         )
     sha = _run("git rev-parse HEAD").stdout.strip()
     return sha

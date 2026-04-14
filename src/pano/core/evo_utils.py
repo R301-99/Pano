@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import datetime
 import json
-from pathlib import Path
 from typing import Any
 
+from pano import PROJECT_ROOT
 from pano.genome.prompts import load_evolution_prompt
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 EVOLUTION_LOG = PROJECT_ROOT / "logs" / "evolution.jsonl"
 GENOME_DIR = PROJECT_ROOT / "src" / "pano" / "genome"
 SRC_DIR = PROJECT_ROOT / "src" / "pano"

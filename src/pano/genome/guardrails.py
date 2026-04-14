@@ -128,15 +128,15 @@ def check_repeat_pattern(
         f"{fn_name}:{tool_path}" if fn_name == "read_file" else call_sig
     )
 
+    HISTORY_WINDOW = 10
+
     session._recent_calls.append(call_sig)
-    if len(session._recent_calls) > 10:
-        # Keep last N calls based on configurable limit
-        session._recent_calls = session._recent_calls[-SAME_FILE_READ_LIMIT:]
+    if len(session._recent_calls) > HISTORY_WINDOW:
+        session._recent_calls = session._recent_calls[-HISTORY_WINDOW:]
 
     session._recent_tool_names.append(fn_name)
-    # Keep last N tool calls based on configurable limit
-    if len(session._recent_tool_names) > SAME_FILE_READ_LIMIT + 2:
-        session._recent_tool_names = session._recent_tool_names[-SAME_FILE_READ_LIMIT:]
+    if len(session._recent_tool_names) > HISTORY_WINDOW:
+        session._recent_tool_names = session._recent_tool_names[-HISTORY_WINDOW:]
 
     is_exact_repeat = session._recent_calls.count(call_sig) >= 3
 

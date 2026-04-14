@@ -1,13 +1,9 @@
-"""Pano CLI — Typer application with work/evolve/chat/log subcommands.
-
-v2.99: Cognitive self-awareness, loop-boundary hardening, failure diagnostics.
-"""
+"""Pano CLI — Typer application with work/evolve/chat/log/status subcommands."""
 
 from __future__ import annotations
 
 import asyncio
 import sys
-import time
 from typing import Annotated, Any
 
 try:
@@ -105,18 +101,27 @@ def work(
 
         task = Path(file).read_text().strip()
 
-    console.print(f"[bold]Task:[/bold] {task}\n")
+    console.print(Panel(
+        f"[bold]Task:[/bold] {task}",
+        border_style="blue",
+        subtitle=f"workspace={workspace}",
+    ))
+
+    tool_calls: list[str] = []
 
     def on_text(text: str) -> None:
-        console.print(text)
+        tool_calls.append(text)
+        console.print(f"  [dim]{text[:120]}[/dim]")
 
     from pano.core.runner import run_agent
 
-    result = asyncio.run(
-        run_agent(
-            task, workspace=workspace, on_text=on_text, model_preset=model
+    console.print()
+    with console.status("[dim]Coder 执行中...[/dim]", spinner="dots"):
+        result = asyncio.run(
+            run_agent(
+                task, workspace=workspace, on_text=on_text, model_preset=model
+            )
         )
-    )
 
     console.print()
     console.print(
@@ -130,6 +135,8 @@ def work(
             console.print(f"[red]Error: {result['error']}[/red]")
         console.print("[yellow]Task was abandoned or hit max turns.[/yellow]")
         raise typer.Exit(1)
+    else:
+        console.print("[green]Task 完成。[/green]")
 
 
 # ---- chat ----
@@ -151,16 +158,16 @@ def chat(
     ] = "",
 ) -> None:
     """Start interactive dialogue via Chat Agent (unified entry)."""
+    config = _build_config(model)
+    tool_budget = config.get("agent", {}).get("tool_budget", 40)
+
     console.print(Panel(
-        "[bold]Pano Chat[/bold] v2.99\n"
+        f"[bold]Pano Chat[/bold] v{__version__}\n"
         "[dim]Chat Agent → Planner → Coder → Reviewer[/dim]\n"
-        "[dim]进化模式: bash 已禁用, 工具预算 40 次, "
-        "认知护栏已启用[/dim]\n"
-        "[dim]quit 退出[/dim]",
+        f"[dim]工具预算 {tool_budget} 次 | 认知护栏已启用[/dim]\n"
+        "[dim]输入 quit 或 退出 结束对话[/dim]",
         border_style="cyan",
     ))
-
-    config = _build_config(model)
 
     def on_tool(text: str) -> None:
         import re
@@ -178,6 +185,8 @@ def chat(
         else:
             console.print(f"[dim]{clean[:200]}[/dim]")
 
+    _quit_words = {"quit", "exit", "bye", "退出", "再见", "q"}
+
     async def _run() -> None:
         from pano.core.chat_agent import chat_agent_decide
 
@@ -185,28 +194,24 @@ def chat(
 
         while True:
             try:
-                user_msg = input("你：").strip()
+                console.print()
+                user_msg = console.input("[bold green]你 > [/bold green]").strip()
             except (EOFError, KeyboardInterrupt):
                 break
 
-            if not user_msg or user_msg.lower() in ("quit", "exit", "bye"):
+            if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            decision = await chat_agent_decide(
-                user_msg, config=config, chat_history=chat_history,
-            )
+            with console.status("[dim]思考中...[/dim]", spinner="dots"):
+                decision = await chat_agent_decide(
+                    user_msg, config=config, chat_history=chat_history,
+                )
 
             action = decision.get("action", "respond")
 
             if action == "respond":
                 msg = decision.get("message", "")
-                # Use rich.console to ensure proper UTF-8 handling and avoid newline issues
-                console.print("[bold cyan]Chat:[/bold cyan]", style="dim", end="")
-                for char in msg:
-                    sys.stdout.write(char)
-                    sys.stdout.flush()
-                    time.sleep(0.01)
-                console.print("")  # Ensure final newline
+                console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
@@ -383,7 +388,7 @@ def _save_chat_memory(chat_history: list[dict]) -> None:
 def evolve(
     hint: Annotated[
         str,
-        typer.Option("--hint", "-h", help="Evolution hint for the agent"),
+        typer.Option("--hint", help="Evolution hint for the agent"),
     ] = "",
     model: Annotated[
         str,
@@ -402,6 +407,21 @@ def evolve(
     ] = False,
 ) -> None:
     """Trigger one round of self-evolution."""
+    import subprocess
+
+    from pano import PROJECT_ROOT
+
+    r = subprocess.run(
+        ["git", "rev-parse", "--git-dir"],
+        capture_output=True, text=True, timeout=5, cwd=PROJECT_ROOT,
+    )
+    if r.returncode != 0:
+        console.print(
+            "[red]Error:[/red] 项目目录未初始化 Git 仓库。\n"
+            "[dim]进化机制依赖 Git 进行快照和回滚，请先运行 git init。[/dim]"
+        )
+        raise typer.Exit(1)
+
     mode = "Dry-run" if dry_run else "Planner → Coder → Reviewer"
     console.print(f"[bold]Pano Evolution[/bold] ({mode})")
     if hint:
@@ -491,32 +511,129 @@ def log(
 ) -> None:
     """Show evolution log."""
     import json
-    from pathlib import Path
 
-    log_path = Path("logs/evolution.jsonl")
+    from rich.table import Table
+
+    from pano import PROJECT_ROOT
+
+    log_path = PROJECT_ROOT / "logs" / "evolution.jsonl"
     if not log_path.exists():
-        console.print("[dim]No evolution log yet.[/dim]")
+        console.print("[dim]暂无进化日志。[/dim]")
         return
 
     lines = log_path.read_text().strip().splitlines()
     entries = lines[-last:]
+
+    table = Table(
+        title="Evolution Log", show_lines=False,
+        pad_edge=False, box=None, expand=False,
+    )
+    table.add_column("Gen", style="bold", width=4, justify="right")
+    table.add_column("Time", style="dim", width=16)
+    table.add_column("St.", width=4, justify="center")
+    table.add_column("Rev", width=6, justify="center")
+    table.add_column("Hint", no_wrap=False, max_width=50)
+
     for line in entries:
-        entry = json.loads(line)
-        gen = entry.get("generation", "?")
-        ts = entry.get("timestamp", "?")[:19]
-        ok = (
-            "[green]OK[/green]"
-            if not entry.get("reverted")
-            else "[red]FAIL[/red]"
-        )
-        hint_short = (entry.get("hint", "") or "")[:40]
-        extra = f'  "{hint_short}"' if hint_short else ""
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        gen = str(entry.get("generation", "?"))
+        ts = entry.get("timestamp", "?")[5:16].replace("T", " ")
+        reverted = entry.get("reverted", False)
+        plan_rejected = entry.get("plan_rejected", False)
+
+        if plan_rejected:
+            status = "[yellow]SKIP[/yellow]"
+        elif reverted:
+            status = "[red]FAIL[/red]"
+        else:
+            status = "[green]OK[/green]"
 
         reviewer = entry.get("reviewer")
-        rev_info = ""
-        if reviewer:
-            rev_info = f"  rev={reviewer.get('verdict', '?')}"
+        rev_info = reviewer.get("verdict", "-") if reviewer else "-"
 
+        hint_raw = entry.get("hint", "") or ""
+        hint_display = (hint_raw[:47] + "...") if len(hint_raw) > 50 else hint_raw
+
+        table.add_row(gen, ts, status, rev_info, hint_display)
+
+    console.print(table)
+
+
+# ---- status ----
+
+
+@app.command()
+def status() -> None:
+    """Show system overview: version, evolution stats, memory, git."""
+    import json
+    import subprocess
+
+    from pano import PROJECT_ROOT
+
+    console.print(Panel("[bold]Pano System Status[/bold]", border_style="cyan"))
+
+    console.print(f"  [bold]Version:[/bold]  v{__version__}")
+
+    evo_log = PROJECT_ROOT / "logs" / "evolution.jsonl"
+    if evo_log.exists():
+        lines = evo_log.read_text().strip().splitlines()
+        total = len(lines)
+        ok_count = 0
+        fail_count = 0
+        skip_count = 0
+        last_gen = "?"
+        last_ts = "?"
+        for line in lines:
+            try:
+                entry = json.loads(line)
+                if entry.get("plan_rejected"):
+                    skip_count += 1
+                elif entry.get("reverted"):
+                    fail_count += 1
+                else:
+                    ok_count += 1
+                last_gen = str(entry.get("generation", "?"))
+                last_ts = entry.get("timestamp", "?")[:19]
+            except json.JSONDecodeError:
+                continue
         console.print(
-            f"  Gen{gen}  {ts}  {ok}{rev_info}{extra}"
+            f"  [bold]Evolution:[/bold] Gen{last_gen} "
+            f"({total} total: [green]{ok_count} OK[/green] / "
+            f"[red]{fail_count} FAIL[/red] / "
+            f"[yellow]{skip_count} SKIP[/yellow])"
         )
+        console.print(f"  [bold]Last Run:[/bold]  {last_ts}")
+    else:
+        console.print("  [bold]Evolution:[/bold] [dim]暂无记录[/dim]")
+
+    mem_log = PROJECT_ROOT / "logs" / "memory.jsonl"
+    if mem_log.exists():
+        mem_lines = mem_log.read_text().strip().splitlines()
+        console.print(f"  [bold]Memory:[/bold]   {len(mem_lines)} entries")
+    else:
+        console.print("  [bold]Memory:[/bold]   [dim]空[/dim]")
+
+    traces_dir = PROJECT_ROOT / "logs" / "traces"
+    if traces_dir.exists():
+        trace_count = len(list(traces_dir.glob("gen*.json")))
+        console.print(f"  [bold]Traces:[/bold]   {trace_count} archived")
+
+    try:
+        r = subprocess.run(
+            ["git", "log", "--oneline", "-1"],
+            capture_output=True, text=True, timeout=5,
+            cwd=PROJECT_ROOT,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            console.print(
+                f"  [bold]Git HEAD:[/bold] {r.stdout.strip()[:60]}"
+            )
+        else:
+            console.print("  [bold]Git:[/bold]     [yellow]未初始化[/yellow]")
+    except Exception:
+        console.print("  [bold]Git:[/bold]     [dim]不可用[/dim]")
+
+    console.print()

@@ -8,10 +8,10 @@ shared read-only context they all consume.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
+from pano import PROJECT_ROOT
+
 GENOME_DIR = PROJECT_ROOT / "src" / "pano" / "genome"
 EVOLUTION_LOG = PROJECT_ROOT / "logs" / "evolution.jsonl"
 MEMORY_LOG = PROJECT_ROOT / "logs" / "memory.jsonl"
@@ -19,8 +19,10 @@ MEMORY_LOG = PROJECT_ROOT / "logs" / "memory.jsonl"
 
 def build_project_meta() -> str:
     """Build a concise project meta-cognition summary."""
+    from pano import __version__
+
     return (
-        "Pano 是一个自进化 coding agent 系统（v2.99）。\n"
+        f"Pano 是一个自进化 coding agent 系统（v{__version__}）。\n"
         "核心理念：agent 修改自己的代码并通过测试验证。\n"
         "架构：src/pano/ 全部开放修改（仅 tests/ 和 pyproject.toml 保护）\n"
         "  - cli.py（CLI入口）、core/（高级agent）、genome/（核心能力）\n"

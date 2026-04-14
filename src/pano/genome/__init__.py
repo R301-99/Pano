@@ -1,6 +1,6 @@
 """Pano genome — evolvable agent code (agent loop, tools, prompts, compression)."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 # Evolution configuration constants — centralized for external override
 SAME_FILE_READ_LIMIT: int = 3

@@ -75,8 +75,10 @@ async def plan_task(
     from pano.config import PanoSettings
 
     settings = PanoSettings()
-    reviewer_cfg = config.get("reviewer", {})
-    model_preset = reviewer_cfg.get("model_preset", "qwen-plus")
+    model_preset = config.get("planner", {}).get(
+        "model_preset",
+        config.get("reviewer", {}).get("model_preset", "qwen-plus"),
+    )
     resolved = settings.resolve_model(model_preset)
 
     context = build_full_context(config)
