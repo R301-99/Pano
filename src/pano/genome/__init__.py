@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 
 # Evolution configuration constants — centralized for external override
-# Limits read_file tool calls on the same file within a single session to prevent infinite loops or inefficient re-reading.
 SAME_FILE_READ_LIMIT: int = 5
 """Maximum number of read_file calls on the same file before blocking."""
 READ_RATIO_WARN: float = 0.70

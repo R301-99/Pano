@@ -81,15 +81,6 @@ def search(keyword: str, n: int = 10) -> list[dict]:
     
     Returns:
         List of matching memory entries, up to n items.
-    
-    Examples:
-        Search for errors in memory:
-        >>> results = memory.search("error")
-        >>> isinstance(results, list)
-        
-        Search specific terms:
-        >>> results = memory.search("evolve")
-        >>> len(results) >= 0
     """
     entries = load_recent(n * 5)  # Over-fetch to ensure enough candidates
     results = []
