@@ -16,12 +16,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from pano.genome import SAME_FILE_READ_LIMIT, READ_RATIO_WARN
 from pano.genome.session import Session
 
 DEFAULT_TOOL_BUDGET = 40
 READ_WITHOUT_EDIT_THRESHOLD = 8
-SAME_FILE_READ_LIMIT = 3
-READ_RATIO_WARN = 0.70
 BUDGET_MILESTONES = (0.50, 0.75, 0.90)
 
 
