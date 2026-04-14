@@ -77,6 +77,7 @@ def load_genome_config(config_path: Path | None = None) -> dict[str, Any]:
             "max_turns": 30,
             "context_window": 32000,
             "keep_last_messages": 10,
+            "tool_budget": 40,
         },
         "tools": {
             "allowed_commands": [

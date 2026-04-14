@@ -16,18 +16,23 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from pano.genome import SAME_FILE_READ_LIMIT, READ_RATIO_WARN
+from pano.genome import (
+    DEFAULT_TOOL_BUDGET,
+    READ_RATIO_WARN,
+    READ_WITHOUT_EDIT_THRESHOLD,
+    SAME_FILE_READ_LIMIT,
+    TOOL_BUDGET_MILESTONES,
+)
 from pano.genome.session import Session
 
-DEFAULT_TOOL_BUDGET = 40
-READ_WITHOUT_EDIT_THRESHOLD = 8
-BUDGET_MILESTONES = (0.50, 0.75, 0.90)
+# Use configurable constants imported from genome module
+# DEFAULT_TOOL_BUDGET, READ_WITHOUT_EDIT_THRESHOLD, TOOL_BUDGET_MILESTONES
 
 
-def check_budget_milestone(session: Session, tool_budget: int) -> str | None:
+def check_budget_milestone(session: Session, tool_budget: int = DEFAULT_TOOL_BUDGET) -> str | None:
     """Return a warning message if a budget milestone is crossed."""
     ratio = session.tool_calls_count / max(tool_budget, 1)
-    for milestone in BUDGET_MILESTONES:
+    for milestone in TOOL_BUDGET_MILESTONES:
         if ratio >= milestone and milestone not in session._budget_warnings_sent:
             session._budget_warnings_sent.add(milestone)
             remaining = tool_budget - session.tool_calls_count
@@ -95,7 +100,8 @@ def check_final_budget(session: Session, tool_budget: int) -> str | None:
 
 def check_read_ratio(session: Session, *, threshold: float = READ_RATIO_WARN) -> str | None:
     """Warn when read_file calls exceed threshold percentage of budget."""
-    if session.tool_calls_count < 10 or session._has_any_edit:
+    # Use configurable threshold from genome module
+    if session.tool_calls_count < READ_WITHOUT_EDIT_THRESHOLD + 2 or session._has_any_edit:
         return None
     read_ratio = (
         session._tool_type_counts.get("read_file", 0)
@@ -124,11 +130,13 @@ def check_repeat_pattern(
 
     session._recent_calls.append(call_sig)
     if len(session._recent_calls) > 10:
-        session._recent_calls = session._recent_calls[-10:]
+        # Keep last N calls based on configurable limit
+        session._recent_calls = session._recent_calls[-SAME_FILE_READ_LIMIT:]
 
     session._recent_tool_names.append(fn_name)
-    if len(session._recent_tool_names) > 10:
-        session._recent_tool_names = session._recent_tool_names[-10:]
+    # Keep last N tool calls based on configurable limit
+    if len(session._recent_tool_names) > SAME_FILE_READ_LIMIT + 2:
+        session._recent_tool_names = session._recent_tool_names[-SAME_FILE_READ_LIMIT:]
 
     is_exact_repeat = session._recent_calls.count(call_sig) >= 3
 
