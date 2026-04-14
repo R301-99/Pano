@@ -85,11 +85,22 @@ HINTS: list[dict[str, str]] = [
 ]
 
 
+def _build_config() -> dict:
+    """Build a fully resolved config (genome + model/api credentials)."""
+    from pano.config import PanoSettings, load_genome_config
+
+    settings = PanoSettings()
+    config = load_genome_config()
+    resolved = settings.resolve_model()
+    config["model"] = resolved["model"]
+    config["api_key"] = resolved["api_key"]
+    config["api_base"] = resolved["api_base"]
+    return config
+
+
 async def run_single_evolution(hint_entry: dict[str, str]) -> dict:
     """Run one evolution round and collect structured result."""
-    from pano.config import load_genome_config
-
-    config = load_genome_config()
+    config = _build_config()
     hint_id = hint_entry["id"]
     hint = hint_entry["hint"]
 
