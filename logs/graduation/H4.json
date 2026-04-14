@@ -1,0 +1,20 @@
+{
+  "hint_id": "H4",
+  "hint": "增强 edit_file 的错误反馈：匹配失败时显示最相似的 3 行",
+  "difficulty": "中等",
+  "target": "逻辑增强",
+  "success": false,
+  "generation": 11,
+  "elapsed_seconds": 45.8,
+  "plan_rejected": true,
+  "reviewer_verdict": "",
+  "error": "",
+  "progress_log": [
+    "  [planner] 规划中...",
+    "  [planner] ### 任务理解   在 `genome/tool_impl/edit_file.py` 中增强 `_find_exact_match` 和 `_find_indent_tolerant_match` 的错误路径，当搜索文本完全未匹配时，*...",
+    "  [plan-review] 方案可行性审阅中...",
+    "  [plan-review] 1. 路径错误：_find_most_similar_snippets 未在 edit_file.py 中定义（查代码结构和进化历史，Gen9 失败且已回滚，该函数实际不存在）；2. 循环导入风险：方",
+    "  [plan-review] 否决 ✗ — 先用 read_file 确认 _find_most_similar_snippets 是否真实存在（当前元认知显示 Gen9 已回滚，该函数极可能不存在）；若不存在，应先添加该函数（需单独步骤）；所",
+    "  [plan-review] 方案被否决，终止进化"
+  ]
+}
