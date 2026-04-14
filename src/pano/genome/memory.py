@@ -80,13 +80,7 @@ def search(keyword: str, n: int = 10) -> list[dict]:
         n: maximum number of matching entries to return
     
     Returns:
-        list[dict]: List of matching memory entries.
-    
-    Examples:
-        >>> search("error")
-        [{"source": "cli", "content": "error in test"}]
-        >>> search("config", n=1)
-        [{"source": "core", "content": "loaded config"}]
+        List of matching memory entries, up to n items.
     """
     entries = load_recent(n * 5)  # Over-fetch to ensure enough candidates
     results = []

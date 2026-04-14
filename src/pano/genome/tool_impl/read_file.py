@@ -13,8 +13,6 @@ import re
 
 from pano.genome.tool_impl.base import ToolResult, validate_path_in_workspace
 
-from .list_dir import list_dir_tool
-
 MAX_LINES = 10000
 SMART_TRUNCATE_THRESHOLD = 500
 SIGNATURE_RE = re.compile(
@@ -50,18 +48,7 @@ async def read_file_tool(
         return ToolResult(success=False, error=str(e))
 
     if not target.exists():
-        # File not found → list parent directory contents instead
-        from pathlib import Path
-        dir_path = str(Path(path).parent) or "."
-        dir_result = await list_dir_tool(path=dir_path, workspace=workspace)
-        if dir_result.success:
-            return ToolResult(
-                success=False,
-                output=f"File not found: {path}\n\nAvailable in {dir_path}:\n" + dir_result.output,
-                error=f"文件不存在：{path}",
-            )
-        else:
-            return ToolResult(success=False, error=f"文件不存在：{path}")
+        return ToolResult(success=False, error=f"文件不存在：{path}")
     if not target.is_file():
         return ToolResult(success=False, error=f"不是文件：{path}")
 
