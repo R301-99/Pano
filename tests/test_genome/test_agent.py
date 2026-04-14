@@ -114,11 +114,11 @@ def test_session_tool_type_counts():
 
 def test_check_same_file_reads_blocks():
     session = Session(config={}, workspace="/tmp", evolution_mode=True)
-    session._read_files["agent.py"] = 3
+    session._read_files["agent.py"] = 5
     msg = check_same_file_reads(session, "agent.py")
     assert msg is not None
     assert "agent.py" in msg
-    assert "3" in msg
+    assert "5" in msg
 
 
 def test_check_same_file_reads_allows():

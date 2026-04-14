@@ -105,9 +105,10 @@ def build_evolution_messages(
     recent_work_log: str,
     hint: str,
     task_plan: str = "",
+    config: dict | None = None,
 ) -> tuple[str, str]:
     """Build (system_prompt, user_task) for Coder in evolution mode."""
-    system = load_evolution_prompt()
+    system = load_evolution_prompt(config)
 
     sections: list[str] = []
     sections.append(genome_source)

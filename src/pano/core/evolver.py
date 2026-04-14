@@ -118,6 +118,7 @@ async def evolve(
         recent_work_log=recent_work_log,
         hint=hint,
         task_plan=task_plan,
+        config=config,
     )
 
     from pano.core.planner import invoke_coder

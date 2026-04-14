@@ -170,6 +170,10 @@ async def step(session: Session) -> StepResult:
             if is_error:
                 session.errors_count += 1
                 session._consecutive_errors += 1
+                if fn.name == "edit_file" and tool_path:
+                    prev = session._read_files.get(tool_path, 0)
+                    if prev > 0:
+                        session._read_files[tool_path] = max(prev - 2, 0)
             else:
                 session._consecutive_errors = 0
 

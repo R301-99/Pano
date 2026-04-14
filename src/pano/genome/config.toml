@@ -5,7 +5,7 @@ keep_last_messages = 10
 tool_budget = 40
 error_threshold = 5
 read_without_edit_threshold = 8
-same_file_read_limit = 3
+same_file_read_limit = 5
 read_ratio_warn = 0.70
 
 [tools]

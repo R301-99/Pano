@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 # Evolution configuration constants — centralized for external override
-SAME_FILE_READ_LIMIT: int = 3
+SAME_FILE_READ_LIMIT: int = 5
 """Maximum number of read_file calls on the same file before blocking."""
 READ_RATIO_WARN: float = 0.70
 """Threshold ratio of read_file calls vs total tool calls before warning."""

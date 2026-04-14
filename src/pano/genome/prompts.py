@@ -52,7 +52,7 @@ SYSTEM_PROMPT = """\
 ```
 """
 
-EVOLUTION_SYSTEM_PROMPT = """\
+_EVOLUTION_SYSTEM_TEMPLATE = """\
 # Pano Coder — 自我进化执行器
 
 你只有 4 个工具：`read_file`、`edit_file`、`write_file`、`list_dir`。
@@ -62,21 +62,22 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 **你的目标是修改代码，不是阅读代码。**
 
-- 每个文件最多读 1-2 次，然后必须 edit_file
+- 每个文件最多读 {read_limit_hint} 次，然后必须 edit_file
 - 读取文件后立即修改，不要反复读取同一文件的不同区域
-- 系统会在你连续读取超过 8 次未修改时强制警告
-- 同一文件读取超过 3 次会被拦截
+- 系统会在你连续读取超过 {read_wo_edit} 次未修改时强制警告
+- 同一文件读取超过 {read_limit} 次会被拦截
+- edit_file 匹配失败后系统会回退读取计数，允许你重新读取并修正
 
-## 预算分配策略（40 次工具调用）
+## 预算分配策略（{tool_budget} 次工具调用）
 
 | 阶段 | 预算 | 动作 |
 |------|------|------|
-| 探索 | ~5 次 | list_dir + read_file 了解目标文件 |
-| 修改 | ~25 次 | edit_file 执行所有修改 |
-| 验证 | ~5 次 | read_file 确认关键修改 |
-| 余量 | ~5 次 | 处理 edit_file 匹配失败的重试 |
+| 探索 | ~{explore} 次 | list_dir + read_file 了解目标文件 |
+| 修改 | ~{edit} 次 | edit_file 执行所有修改 |
+| 验证 | ~{verify} 次 | read_file 确认关键修改 |
+| 余量 | ~{reserve} 次 | 处理 edit_file 匹配失败的重试 |
 
-**如果你在前 20 次调用中没有执行任何 edit_file，本次进化必定失败。**
+**如果你在前 {half_budget} 次调用中没有执行任何 edit_file，本次进化必定失败。**
 
 ## 工作流
 
@@ -108,6 +109,26 @@ def load_system_prompt() -> str:
     return SYSTEM_PROMPT
 
 
-def load_evolution_prompt() -> str:
-    """Load the evolution-mode system prompt."""
-    return EVOLUTION_SYSTEM_PROMPT
+def load_evolution_prompt(config: dict | None = None) -> str:
+    """Load the evolution-mode system prompt with dynamic config values."""
+    cfg = (config or {}).get("agent", {})
+    budget = cfg.get("tool_budget", 40)
+    read_limit = cfg.get("same_file_read_limit", 5)
+    read_wo_edit = cfg.get("read_without_edit_threshold", 8)
+
+    explore = max(budget // 8, 3)
+    edit = budget - explore * 3
+    verify = explore
+    reserve = explore
+
+    return _EVOLUTION_SYSTEM_TEMPLATE.format(
+        tool_budget=budget,
+        read_limit=read_limit,
+        read_limit_hint=max(read_limit - 2, 2),
+        read_wo_edit=read_wo_edit,
+        half_budget=budget // 2,
+        explore=explore,
+        edit=edit,
+        verify=verify,
+        reserve=reserve,
+    )
