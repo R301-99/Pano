@@ -80,7 +80,16 @@ def search(keyword: str, n: int = 10) -> list[dict]:
         n: maximum number of matching entries to return
     
     Returns:
-        List of matching memory entries, up to n items.
+        list[dict]: List of matching memory entries.
+    
+    Examples:
+        >>> # Search for specific keywords in memory content
+        >>> search("error")
+        [{"timestamp": "2026-03-31T09:07:54", "source": "cli", "content": "error occurred during test"}]
+        
+        >>> # Limit results with n parameter
+        >>> search("config", n=1)
+        [{"timestamp": "2026-03-31T09:00:00", "source": "core", "content": "loaded configuration from genome/config.toml"}]
     """
     entries = load_recent(n * 5)  # Over-fetch to ensure enough candidates
     results = []
