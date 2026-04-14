@@ -80,31 +80,53 @@ async def evolve(
             "plan": task_plan,
         }
 
-    # --- Phase 0.5: Plan pre-review (Reviewer checks feasibility) ---
+    # --- Phase 0.5: Plan pre-review with 1 retry ---
     plan_review: dict[str, Any] | None = None
     if task_plan and task_plan != hint:
         plan_review = await _pre_review_plan(
             plan=task_plan, hint=hint, config=config, on_text=on_text,
         )
         if plan_review and not plan_review.get("feasible", True):
-            emit(on_text, "plan-review", "方案被否决，终止进化")
-            revert(snapshot_ref)
-            record = {
-                "timestamp": now_iso(),
-                "generation": generation,
-                "plan_rejected": True,
-                "plan_concerns": plan_review.get("concerns", ""),
-                "plan_suggestion": plan_review.get("suggestion", ""),
-                "reverted": True,
-                "hint": hint,
-            }
-            append_log(record)
-            save_memory_on_evolve(generation, success=False, hint=hint)
-            save_evolution_trace(
-                generation, hint=hint, plan=task_plan,
-                plan_review=plan_review, final_outcome="plan_rejected",
+            concerns = plan_review.get("concerns", "")
+            suggestion = plan_review.get("suggestion", "")
+            emit(on_text, "plan-review", f"方案需修正: {concerns[:80]}")
+
+            from pano.core.planner import plan_task as replan
+
+            revision_task = (
+                f"{hint}\n\n## 上一版方案被审阅否决\n"
+                f"问题: {concerns}\n建议: {suggestion}\n"
+                "请根据以上反馈重新设计方案。"
             )
-            return {"success": False, "generation": generation, **record}
+            task_plan = await replan(
+                task=revision_task, config=config, is_evolution=True,
+            )
+            if task_plan:
+                preview = task_plan[:120].replace("\n", " ")
+                emit(on_text, "planner", f"修正方案: {preview}...")
+
+            plan_review = await _pre_review_plan(
+                plan=task_plan, hint=hint, config=config, on_text=on_text,
+            )
+            if plan_review and not plan_review.get("feasible", True):
+                emit(on_text, "plan-review", "修正后仍被否决，终止进化")
+                revert(snapshot_ref)
+                record = {
+                    "timestamp": now_iso(),
+                    "generation": generation,
+                    "plan_rejected": True,
+                    "plan_concerns": plan_review.get("concerns", ""),
+                    "plan_suggestion": plan_review.get("suggestion", ""),
+                    "reverted": True,
+                    "hint": hint,
+                }
+                append_log(record)
+                save_memory_on_evolve(generation, success=False, hint=hint)
+                save_evolution_trace(
+                    generation, hint=hint, plan=task_plan,
+                    plan_review=plan_review, final_outcome="plan_rejected",
+                )
+                return {"success": False, "generation": generation, **record}
 
     # --- Phase 1: Coder executes plan ---
     emit(on_text, "coder", "准备执行...")
