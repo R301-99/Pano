@@ -170,10 +170,10 @@ async def _stream_completion(
     original_msg: str,
     on_stream: Any,
 ) -> dict[str, Any]:
-    """Stream LLM response; emit chunks for 'respond' actions.
+    """Stream LLM response and post-process for display.
 
-    Collects full content then parses action. For 'respond', chunks are
-    streamed live; for 'delegate_*', no streaming (needs full JSON first).
+    Collects full response via streaming (faster TTFB), parses action,
+    then emits the clean message content via on_stream for 'respond' actions.
     """
     chunks: list[str] = []
     response = await litellm.acompletion(
@@ -188,13 +188,14 @@ async def _stream_completion(
         text = getattr(delta, "content", None) or ""
         if text:
             chunks.append(text)
-            on_stream(text)
 
     full = "".join(chunks)
     parsed = _parse_chat_action(full, original_msg)
 
-    if parsed.get("action") != "respond":
-        on_stream(None)
+    if parsed.get("action") == "respond":
+        msg = parsed.get("message", "")
+        for char in msg:
+            on_stream(char)
 
     return parsed
 

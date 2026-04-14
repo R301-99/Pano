@@ -225,29 +225,19 @@ def chat(
             if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            stream_buf: list[str] = []
-            header_printed = False
-            is_delegate = False
+            streamed = False
 
-            def on_stream(chunk: str | None) -> None:
-                nonlocal header_printed, is_delegate
-                if chunk is None:
-                    is_delegate = True
-                    if stream_buf:
-                        _clear_stream_line()
-                    return
-                stream_buf.append(chunk)
-                if not header_printed:
+            def on_stream(char: str) -> None:
+                nonlocal streamed
+                if not streamed:
+                    sys.stdout.write("\r\033[K")
                     sys.stdout.write("\nSage: ")
-                    header_printed = True
-                sys.stdout.write(chunk)
+                    streamed = True
+                sys.stdout.write(char)
                 sys.stdout.flush()
 
-            def _clear_stream_line() -> None:
-                sys.stdout.write("\r\033[K")
-                for _ in range(len("".join(stream_buf)) // 80 + 1):
-                    sys.stdout.write("\033[A\033[K")
-                sys.stdout.flush()
+            sys.stdout.write("  思考中...")
+            sys.stdout.flush()
 
             decision = await chat_agent_decide(
                 user_msg, config=config, chat_history=chat_history,
@@ -258,15 +248,18 @@ def chat(
 
             if action == "respond":
                 msg = decision.get("message", "")
-                if not stream_buf:
-                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
-                else:
+                if streamed:
                     sys.stdout.write("\n")
                     sys.stdout.flush()
+                else:
+                    sys.stdout.write("\r\033[K")
+                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
             elif action == "delegate_planner":
+                if not streamed:
+                    sys.stdout.write("\r\033[K")
                 task_desc = decision.get("task", user_msg)
                 ctx = decision.get("context", "")
                 console.print(
@@ -290,6 +283,8 @@ def chat(
                 })
 
             elif action == "delegate_evolve":
+                if not streamed:
+                    sys.stdout.write("\r\033[K")
                 hint = decision.get("hint", "")
                 if len(hint) > 80:
                     hint = hint[:80]
