@@ -45,12 +45,26 @@ async def bash_tool(
             proc.communicate(), timeout=timeout
         )
     except TimeoutError:
+        # Gen14: capture partial output on timeout for better debugging
         proc.kill()
-        await proc.communicate()
-        return ToolResult(
-            success=False,
-            error=f"命令超时（{timeout}s）已强杀：{command[:80]}",
+        try:
+            stdout_partial, stderr_partial = await asyncio.wait_for(
+                proc.communicate(), timeout=1
+            )
+        except Exception:
+            stdout_partial, stderr_partial = b"", b""
+        partial_out = (
+            stdout_partial.decode("utf-8", errors="replace") if stdout_partial else ""
         )
+        partial_err = (
+            stderr_partial.decode("utf-8", errors="replace") if stderr_partial else ""
+        )
+        content = f"[TIMEOUT after {timeout}s]"
+        if partial_out.strip():
+            content += f"\n\nPartial stdout:\n{partial_out}"
+        if partial_err.strip():
+            content += f"\n\nPartial stderr:\n{partial_err}"
+        return ToolResult(output=content, success=False, error="命令执行超时")
     except Exception as e:
         return ToolResult(success=False, error=str(e))
 
