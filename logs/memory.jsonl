@@ -34,3 +34,4 @@
 {"timestamp": "2026-04-14T07:58:30.174758+00:00", "source": "planner-plan", "content": "Gen21 规划(待执行): ### 任务理解   为 `genome/memory.py` 的 `search` 函数添加正则匹配支持：新增可选参数 `use_regex: bool = False`，当为 `True` 时，用 `re.search(keyword, entry['content'])` 替代当前的 `keyword in entry['content']` 子串匹配逻辑；保持向后兼容（默认 `False`"}
 {"timestamp": "2026-04-14T07:58:45.060777+00:00", "source": "chat", "content": "用户: 你知道自己是谁吗 | 回复: 我知道。我是 Pano 系统的 Chat Agent —— 自进化 coding agent 的统一入口与调度中枢。\n\n"}
 {"timestamp": "2026-04-14T08:00:05.708022+00:00", "source": "chat", "content": "用户: 你给我写一首诗; 我需要你进行一次进化:为你的cli实现流式输出的能力.; 你看你的发言: | 回复: [进化触发] hint=为 cli.py 增强流式输出能力：确保所有 `print()` 调用（尤其是 `work()`; [进化触发] hint=为 cli.py 增强流式输出能力：确保所有 `print()` 调用（尤其是 `work()`"}
+{"timestamp": "2026-04-14T08:05:58.315246+00:00", "source": "evolve", "content": "Gen22 进化失败并回滚 | 目标: Gen21 流式输出进化失败诊断：历史失败集中在 cli.py 的 print 替换未收敛（Gen19/20/21 三次重复失败），根源是未解耦‘输出语义’与‘"}
