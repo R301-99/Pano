@@ -23,3 +23,4 @@
 {"timestamp": "2026-04-14T03:24:40.753655+00:00", "source": "planner-plan", "content": "Gen14 规划(待执行): ### 任务理解   在 `genome/tool_impl/bash.py` 中增强 `bash_tool` 函数，使其在命令执行超时时**不丢弃已捕获的 stdout/stderr**，而是将已收集的部分输出（含超时提示）作为 `ToolResult` 的 `content` 返回，保持结构化、可解析、向后兼容。  ---  ### 需要修改的文件   - `genome/tool_impl/"}
 {"timestamp": "2026-04-14T03:26:01.894839+00:00", "source": "evolve", "content": "Gen14 进化成功 | 目标: 改进 bash_tool：命令执行超时时返回已收集的部分输出 | 审阅: 正确性：修复了 TimeoutError 分支中 ToolResult 缺失 error 字段导致 test_timeout 失败的问题，新增 error='命 | 变更: logs/graduation/H6.json           | 61 +++++++++++++++++++++++++++++++++++++++\n logs/memory.jsonl   "}
 {"timestamp": "2026-04-14T03:27:20.039712+00:00", "source": "evolve", "content": "Gen15 进化失败并回滚 | 目标: 在 context.py 中增加 build_tool_usage_summary：统计近 5 轮进化的工具使用分布"}
+{"timestamp": "2026-04-14T03:28:30.118063+00:00", "source": "evolve", "content": "Gen16 进化失败并回滚 | 目标: 优化 evolver 的 retry 逻辑：第二次重试使用更小的任务范围（只修复具体失败点）"}

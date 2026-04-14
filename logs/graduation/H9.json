@@ -1,0 +1,20 @@
+{
+  "hint_id": "H9",
+  "hint": "优化 evolver 的 retry 逻辑：第二次重试使用更小的任务范围（只修复具体失败点）",
+  "difficulty": "难",
+  "target": "流程逻辑重构",
+  "success": false,
+  "generation": 16,
+  "elapsed_seconds": 70.1,
+  "plan_rejected": true,
+  "reviewer_verdict": "",
+  "error": "",
+  "progress_log": [
+    "  [planner] 规划中...",
+    "  [planner] ### 任务理解   在 `core/evolver.py` 中优化 `evolve()` 函数的 retry 逻辑：当首次执行失败后，**第二次重试应缩小任务范围**——不再重试整个进化流程，而是聚焦于“具体失败点”（即上一轮 `revi...",
+    "  [plan-review] 方案可行性审阅中...",
+    "  [plan-review] 步骤9-10存在严重风险：PlanReviewResult 是 dataclass，但方案未确认其字段定义就贸然插入新字段；edit_file 步骤5/6/7/8 均采用 search-replace",
+    "  [plan-review] 否决 ✗ — 先用 read_file 精确定位 PlanReviewResult 定义及 review_plan 返回处；确认当前 failure details 格式后，再设计鲁棒的结构化提取逻辑（如优先复用现",
+    "  [plan-review] 方案被否决，终止进化"
+  ]
+}
