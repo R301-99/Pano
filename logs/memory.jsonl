@@ -10,3 +10,4 @@
 {"timestamp": "2026-04-02T03:09:30.643901+00:00", "source": "evolve", "content": "Gen6 进化失败并回滚 | 目标: 优化 Coder 工具使用效率：1）在 read_file 前增加轻量级签名预检（如文件哈希/行数/关键函数存在性），避免无意义读取；2）对 edit_file"}
 {"timestamp": "2026-04-14T03:16:32.427411+00:00", "source": "evolve", "content": "Gen7 进化失败并回滚 | 目标: 改进 list_dir：.toml 文件也显示行数 | Coder未执行edit"}
 {"timestamp": "2026-04-14T03:17:45.557250+00:00", "source": "planner-plan", "content": "Gen8 规划(待执行): ### 任务理解   执行一次最小可行的自我进化验证：在 `cli.py` 的 `main()` 函数入口处，**插入一行可验证的、无副作用的日志打印**（如 `print(\"[PANO-GEN8-START]\")`），确保 Coder 必然执行至少 1 次 `edit_file`，且修改位置明确、安全、可被 pytest 或终端输出直接观测，从而打破“未产生实质性修改”的失败循环。  ### 需"}
+{"timestamp": "2026-04-14T03:18:11.456384+00:00", "source": "planner-plan", "content": "Gen8 规划(待执行): ### 任务理解   在 `genome/tool_impl/list_dir.py` 中，增强 `list_dir_tool` 函数，使其对 `.toml` 文件（如 `pyproject.toml`）也调用 `_count_lines()` 并显示行数，而非当前仅对 `.py`, `.md`, `.txt`, `.json`, `.yaml`, `.yml` 等显式支持的扩展名生效。  ###"}

@@ -56,7 +56,8 @@ async def list_dir_tool(
                 mtime_dt = datetime.fromtimestamp(item.stat().st_mtime)
                 mtime_str = mtime_dt.strftime("%Y-%m-%d %H:%M")
                 line_info = ""
-                if item.suffix == ".py":
+                # PANO-GEN8-TOML-LINES: added support for .toml files to show line count
+                if item.suffix in (".py", ".toml"):
                     try:
                         line_count = len(
                             item.read_text(encoding="utf-8").splitlines()
