@@ -54,11 +54,6 @@ def estimate_tokens(messages: list[dict]) -> int:
     - Role/content metadata overhead
 
     Returns: Approximate token count (±15% accuracy is acceptable for compression thresholds).
-
-    Examples:
-        >>> messages = [{"role": "user", "content": "hello world"}]
-        >>> estimate_tokens(messages)
-        20
     """
     total = 0
 

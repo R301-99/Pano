@@ -56,43 +56,20 @@ async def list_dir_tool(
                 mtime_dt = datetime.fromtimestamp(item.stat().st_mtime)
                 mtime_str = mtime_dt.strftime("%Y-%m-%d %H:%M")
                 line_info = ""
-                # PANO-GEN34-PY-TOML-LINES: enhanced to show actual line count for .py and .toml files
-                if item.suffix == ".py":
+                # PANO-GEN8-TOML-LINES: added support for .toml files to show line count
+                if item.suffix in (".py", ".toml"):
                     try:
                         line_count = len(
                             item.read_text(encoding="utf-8").splitlines()
                         )
-                        line_info = f" {line_count}行 ({_human_size(size)})"
+                        line_info = f" {line_count}行"
                     except Exception:
-                        # Fallback to original behavior on read error
-                        line_info = f" ({_human_size(size)})"
-                elif item.suffix == ".toml":
-                    try:
-                        line_count = len(
-                            item.read_text(encoding="utf-8").splitlines()
-                        )
-                        line_info = f" {line_count}行 ({_human_size(size)})"
-                    except Exception:
-                        line_info = f" ({_human_size(size)})"
-                if item.suffix == ".py":
-                    # .py files: show line count as primary info with size in parens
-                    entries.append(
-                        f"  [FILE] {item.name}"
-                        f" {line_info}  修改于 {mtime_str}"
-                    )
-                elif item.suffix == ".toml":
-                    # .toml files: same format as .py
-                    entries.append(
-                        f"  [FILE] {item.name}"
-                        f" {line_info}  修改于 {mtime_str}"
-                    )
-                else:
-                    # Other files: original format
-                    entries.append(
-                        f"  [FILE] {item.name}"
-                        f" ({_human_size(size)}{line_info})"
-                        f"  修改于 {mtime_str}"
-                    )
+                        pass
+                entries.append(
+                    f"  [FILE] {item.name}"
+                    f" ({_human_size(size)}{line_info})"
+                    f"  修改于 {mtime_str}"
+                )
     except OSError as e:
         return ToolResult(success=False, error=str(e))
 
