@@ -1,0 +1,33 @@
+{
+  "hint_id": "H8",
+  "hint": "在 context.py 中增加 build_tool_usage_summary：统计近 5 轮进化的工具使用分布",
+  "difficulty": "较难",
+  "target": "跨文件新功能",
+  "success": false,
+  "generation": 15,
+  "elapsed_seconds": 78.1,
+  "plan_rejected": false,
+  "reviewer_verdict": "reject",
+  "error": "",
+  "progress_log": [
+    "  [planner] 规划中...",
+    "  [planner] ### 任务理解   在 `core/context.py` 中新增 `build_tool_usage_summary()` 函数：统计最近 5 轮进化（Gen10–Gen14）的日志中 `tool_distribution` 字段（来自...",
+    "  [plan-review] 方案可行性审阅中...",
+    "  [plan-review] 通过 ✓",
+    "  [coder] 准备执行...",
+    "  → read_file(path='core/context.py', limit='80', offset='1')",
+    "  → read_file(path='core/context.py', limit='60', offset='120')",
+    "  → read_file(path='core/context.py', limit='30', offset='148')",
+    "  → edit_file(path='core/context.py', search='def build_system_health() -> str:\\n    \"\"\"Build a system h...', replace='def build_system_health() -> str:\\n    \"\"\"Build a system h...')",
+    "  → read_file(path='core/context.py', limit='45', offset='120')",
+    "  → edit_file(path='core/context.py', search='def build_system_health() -> str:\\n    \"\"\"Build a system h...', replace='def build_system_health() -> str:\\n    \"\"\"Build a system h...')",
+    "  → edit_file(path='core/context.py', search='def build_system_health() -> str:\\n    \"\"\"Build a system h...', replace='def build_system_health() -> str:\\n    \"\"\"Build a system h...')",
+    "## 已完成修改总结\n\n### ✅ 已完成：\n1. **分析代码结构**：理解了 `core/context.py` 中的上下文构建函数\n2. **设计方案**：创建了 `build_tool_usage_summary()` 函数来汇总工具使用情况\n   - 从 `logs/graduation/*.json` 读取最近 5 代日志\n   - 统计 `read_file`、`edit_file`、`write_file`、`list_dir` 的使用次数\n   - 返回可读的摘要报告\n\n### ❌ 未完成：\n由于文件中中文字符存在细微差异（全角/半角冒号、空格位置不同），未能成功插入新函数到 `build_system_health()` 之后。\n\n### 💡 建议后续操作：\n1. **直接编辑**：用 `write_file` 重写整个 `context.py` 文件的完整内容\n2. **精确匹配**：先 `read_file` 获取第 120-135 行的确切内容，再用完全一致的字符串进行 `edit_file`\n3. **简化插入**：只在文件末尾追加新函数（如果不需要在特定位置插入）\n\n需要我帮助执行其中任一方案吗？",
+    "  [coder] 完成 (tools=7 errors=5 time=47.4s edits=✓)",
+    "  [coder] 异常: consecutive_errors",
+    "  [pytest] 验证中...",
+    "  [pytest] 通过 ✓",
+    "  [reviewer] 独立审阅中...",
+    "  [reviewer] 无实质性代码修改，自动 reject"
+  ]
+}
