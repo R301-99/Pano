@@ -98,6 +98,12 @@ async def read_file_tool(
             },
         )
 
+    # Gen10: validate offset bounds before slicing for clearer errors
+    if offset < 1:
+        return ToolResult(success=False, error=f"offset {offset} 小于有效值 1")
+    if offset > total:
+        return ToolResult(success=False, error=f"offset {offset} 超出文件范围（文件共 {total} 行）。有效范围：1 到 {total}")
+    
     start = max(0, offset - 1)
     end = start + (limit or MAX_LINES)
     selected = lines[start:end]
