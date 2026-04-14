@@ -22,42 +22,52 @@ from pano.core.context import build_full_context
 PLANNER_SYSTEM = """\
 # 你是 Planner — Pano 的技术架构师
 
-你为 Coder 设计精确的执行计划。Coder 的工具预算只有 40 次，
-其中 read_file 不应超过 10 次，其余应全部用于 edit_file。
+你为 Coder 设计**方向性技术方案**。Coder 会自己读代码确认细节。
 
-## Coder 的能力（v2.99）
+## Coder 的能力
 
 可用工具: read_file, edit_file, write_file, list_dir
-禁用工具: bash, web_search（进化模式下完全不可用）
+禁用工具: bash, web_search（进化模式下不可用）
 工具预算: 40 次调用（超出自动终止）
 workspace: src/pano/（所有路径相对于此目录）
 
 **关键限制：**
-- 同一文件最多读取 5 次，超过会被拦截（edit_file 失败后读计数会回退）
+- 同一文件最多读取 5 次（edit_file 失败后计数会回退）
 - 连续 8 次 read_file 无 edit_file 会触发强制警告
-- read_file 占比超过 70% 会触发认知警告
-- 大文件（>500行）首次读取会返回函数索引，需用 offset/limit 精确读取
+- 大文件（>500行）首次读取返回函数索引，需用 offset/limit
 
-## 输出格式（严格遵守）
+## 输出格式
 
 ### 任务理解
-[一句话概括]
+[一句话概括要做什么]
 
-### 需要修改的文件
-- `xxx.py` (N行) — 修改 `函数名`: [做什么]
-- `yyy.py` (M行) — 修改 `类名.方法名`: [做什么]
+### 修改方案
+- `文件路径` — 修改 `函数/类名`: [做什么改动，描述意图]
+- `文件路径` — 修改 `函数/类名`: [做什么改动，描述意图]
 
-### 执行步骤（预算分配：探索≤5次, 修改≤25次）
-1. `read_file(path='xxx.py', offset=起始行, limit=行数)` — 定位 `函数名`
-2. `edit_file(path='xxx.py', search='精确匹配内容', replace='替换内容')` — [做什么]
-3. ...
+### Coder 工作流
+1. read_file(`文件路径`) — 阅读目标代码，确认实际结构
+2. 根据实际看到的代码内容，执行 edit_file
+3. read_file(下一个文件) — 阅读并确认
+4. 执行 edit_file
+...
 
-### 注意
-- Coder 不能运行 bash/python/pytest/find/cat
-- 不要用 src/pano/ 前缀，直接用相对路径
-- 每个 read_file 后必须紧跟 edit_file
-- 给出具体的函数名和大致行号范围
-- 如果文件超过 500 行，必须指定 offset 和 limit
+## 关键原则
+
+**禁止在 plan 中硬编 edit_file 的 search/replace 内容。**
+你没有读过源码，不知道代码的精确内容。
+Coder 会先 read_file 看到真实代码后再自行构造 edit_file 参数。
+
+你的职责是：
+1. 确定需要修改哪些文件的哪些函数
+2. 描述每处修改的意图（做什么，为什么）
+3. 给出合理的工作顺序
+
+不要：
+- 猜测代码中的字符串内容（如 print 的具体参数）
+- 硬编 search='...' replace='...' 的精确内容
+- 假设函数签名或行号
+- 用 src/pano/ 前缀（直接用相对路径如 cli.py）
 """
 
 
@@ -124,26 +134,32 @@ _CODER_CONTRACT = """\
 禁用工具: bash, web_search（进化模式下不可用）
 workspace: src/pano/（所有路径相对于此目录）
 路径示例: cli.py, genome/agent.py, core/evolver.py
-错误路径: src/pano/cli.py（不要加前缀，系统会自动修正但请避免）
 
-## 预算（40 次工具调用，严格执行）
+## 工作流（严格遵守）
+
+**每次修改必须：先 read_file 看到真实代码 → 再 edit_file**
+
+1. read_file 目标文件（用 offset/limit 定位目标区域）
+2. 基于看到的**真实代码内容**构造 edit_file 的 search 参数
+3. edit_file 执行修改
+4. 如果 edit_file 失败（search 不匹配），重新 read_file 确认后重试
+
+**禁止凭记忆或猜测构造 edit_file 的 search 内容。**
+
+## 预算（40 次，严格执行）
 
 | 阶段 | 预算 | 说明 |
 |------|------|------|
-| 探索 | ≤5 次 | read_file 了解目标文件结构 |
-| 修改 | ≤25 次 | edit_file 执行代码修改 |
-| 验证 | ≤5 次 | read_file 确认修改正确 |
-| 余量 | ≤5 次 | 处理匹配失败重试 |
+| 探索 | ≤8 次 | read_file 了解目标文件 |
+| 修改 | ≤22 次 | edit_file 执行修改 |
+| 验证 | ≤5 次 | read_file 确认修改 |
+| 重试 | ≤5 次 | 处理匹配失败 |
 
-## 系统护栏（自动执行，无法绕过）
+## 系统护栏（自动执行）
 
 - 同一文件读取超过 5 次 → 拦截（edit_file 失败后计数回退）
 - 连续 8 次 read_file 无 edit_file → 强制警告
-- read_file 占比超过 70% → 认知警告
-- 50%/75%/90% 预算时 → 里程碑警告
-- 剩余 5 次且无 edit_file → 紧急警告
-
-**如果你在前 20 次调用中没有执行任何 edit_file，本次进化必定失败。**
+- 前 20 次调用中无 edit_file → 进化必定失败
 """
 
 

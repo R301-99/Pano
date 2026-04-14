@@ -173,9 +173,10 @@ def _parse_chat_action(content: str, original_msg: str) -> dict[str, Any]:
                 "context": data.get("context", ""),
             }
         if action == "delegate_evolve":
+            raw_hint = data.get("hint", original_msg)
             return {
                 "action": "delegate_evolve",
-                "hint": data.get("hint", original_msg),
+                "hint": raw_hint[:80] if len(raw_hint) > 80 else raw_hint,
             }
 
     return {"action": "respond", "message": content}

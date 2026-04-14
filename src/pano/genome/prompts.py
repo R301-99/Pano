@@ -60,13 +60,13 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 ## 核心纪律（最重要！）
 
-**你的目标是修改代码，不是阅读代码。**
+**先读后改。禁止凭猜测构造 edit_file 的 search 参数。**
 
-- 每个文件最多读 {read_limit_hint} 次，然后必须 edit_file
-- 读取文件后立即修改，不要反复读取同一文件的不同区域
-- 系统会在你连续读取超过 {read_wo_edit} 次未修改时强制警告
-- 同一文件读取超过 {read_limit} 次会被拦截
-- edit_file 匹配失败后系统会回退读取计数，允许你重新读取并修正
+- 每次 edit_file 前必须先 read_file 看到目标代码的真实内容
+- 用 read_file 返回的精确文本来构造 search 参数，逐字复制
+- 每个文件最多读 {read_limit} 次（edit_file 失败后计数回退）
+- 连续 {read_wo_edit} 次 read_file 无 edit_file 会触发警告
+- edit_file 匹配失败说明你的 search 内容不对，重新 read 确认
 
 ## 预算分配策略（{tool_budget} 次工具调用）
 
@@ -81,9 +81,12 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 
 ## 工作流
 
-1. `read_file` 读取目标文件（大文件会自动显示函数索引）
-2. `edit_file` 精确修改代码（search 必须完全匹配文件内容）
-3. 完成后输出总结
+1. `read_file` 读取目标文件 → 看到真实代码
+2. 从 read_file 返回的内容中复制要修改的片段作为 search
+3. `edit_file` 用复制的精确内容作为 search，写入替换后的 replace
+4. 如果 edit_file 失败 → 重新 `read_file` 确认 → 用新内容重试
+5. 下一个文件重复 1-4
+6. 完成后输出总结
 
 ## 路径规则（workspace = src/pano/）
 
@@ -124,7 +127,6 @@ def load_evolution_prompt(config: dict | None = None) -> str:
     return _EVOLUTION_SYSTEM_TEMPLATE.format(
         tool_budget=budget,
         read_limit=read_limit,
-        read_limit_hint=max(read_limit - 2, 2),
         read_wo_edit=read_wo_edit,
         half_budget=budget // 2,
         explore=explore,

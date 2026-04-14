@@ -246,6 +246,8 @@ def chat(
 
             elif action == "delegate_evolve":
                 hint = decision.get("hint", "")
+                if len(hint) > 80:
+                    hint = hint[:80]
                 console.print(
                     f"\n[yellow]触发进化: {hint or '自主'}[/yellow]\n"
                 )

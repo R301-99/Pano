@@ -21,14 +21,14 @@ def test_planner_prompt_has_workspace_paths():
 
 def test_planner_prompt_has_output_format():
     assert "任务理解" in PLANNER_SYSTEM
-    assert "步骤" in PLANNER_SYSTEM
+    assert "修改方案" in PLANNER_SYSTEM or "工作流" in PLANNER_SYSTEM
 
 
 def test_planner_prompt_v299_restrictions():
-    """v2.99: Planner mentions cognitive guardrails."""
-    assert "bash" in PLANNER_SYSTEM.lower()
-    assert "预算" in PLANNER_SYSTEM
-    assert "3 次" in PLANNER_SYSTEM or "拦截" in PLANNER_SYSTEM
+    """v2.99+: Planner mentions key constraints."""
+    assert "禁止" in PLANNER_SYSTEM or "不要" in PLANNER_SYSTEM
+    assert "read_file" in PLANNER_SYSTEM
+    assert "5 次" in PLANNER_SYSTEM or "同一文件" in PLANNER_SYSTEM
 
 
 def test_planner_prompt_mentions_read_limits():

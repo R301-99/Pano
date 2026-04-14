@@ -34,7 +34,7 @@ def build_project_meta() -> str:
         " → Reviewer 独立审阅 → commit/revert\n"
         "v2.99 关键特性：\n"
         "  - Coder 工具: read_file/edit_file/write_file/list_dir（无 bash）\n"
-        "  - 认知护栏: 同文件读取≤3次, 连续读取≤8次必须edit\n"
+        "  - 认知护栏: 同文件读取≤5次, 连续读取≤8次必须edit\n"
         "  - read_file 占比>70%触发警告, 预算里程碑(50/75/90%)警告\n"
         "  - 大文件(>500行)智能摘要: 返回函数索引+前80行\n"
         "  - 工具预算40次 + 连续错误熔断5次 + LLM超时120s\n"
