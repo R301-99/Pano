@@ -37,6 +37,36 @@ app = typer.Typer(
 )
 console = Console()
 
+_PHASE_STYLES: dict[str, tuple[str, str]] = {
+    "planner": ("yellow", "📋"),
+    "plan-review": ("magenta", "🔍"),
+    "coder": ("blue", "⚡"),
+    "pytest": ("cyan", "🧪"),
+    "reviewer": ("green", "📝"),
+    "selfcheck": ("cyan", "✅"),
+    "commit": ("green", "💾"),
+    "tweak": ("yellow", "🔧"),
+}
+
+
+def _format_emit(text: str) -> None:
+    """Pretty-print structured emit callbacks from the evolution pipeline."""
+    import re
+    ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
+    stripped = ansi_escape.sub("", text).strip()
+    if not stripped:
+        return
+
+    m = re.match(r"\s*\[(\w[\w-]*)\]\s*(.*)", stripped)
+    if m:
+        phase, detail = m.group(1), m.group(2)
+        style, icon = _PHASE_STYLES.get(phase, ("dim", "·"))
+        console.print(f"   {icon} [{style}]{detail}[/{style}]")
+    elif stripped.startswith("→"):
+        console.print(f"  [dim]{stripped}[/dim]")
+    else:
+        console.print(f"   [dim]{stripped[:200]}[/dim]")
+
 
 def _version_callback(value: bool) -> None:
     if value:
@@ -176,20 +206,7 @@ def chat(
     ))
 
     def on_tool(text: str) -> None:
-        import re
-        ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
-        stripped = ansi_escape.sub("", text)
-        clean = "".join(
-            c for c in stripped if c.isprintable() or c in "\n\r\t"
-        )
-        if not clean.strip():
-            return
-        if clean.strip().startswith("[") and "]" in clean:
-            console.print(f"[dim]{clean}[/dim]")
-        elif clean.strip().startswith("→"):
-            console.print(f"[dim]{clean}[/dim]")
-        else:
-            console.print(f"[dim]{clean[:200]}[/dim]")
+        _format_emit(text)
 
     _quit_words = {"quit", "exit", "bye", "退出", "再见", "q"}
 
@@ -208,16 +225,44 @@ def chat(
             if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            with console.status("[dim]思考中...[/dim]", spinner="dots"):
-                decision = await chat_agent_decide(
-                    user_msg, config=config, chat_history=chat_history,
-                )
+            stream_buf: list[str] = []
+            header_printed = False
+            is_delegate = False
+
+            def on_stream(chunk: str | None) -> None:
+                nonlocal header_printed, is_delegate
+                if chunk is None:
+                    is_delegate = True
+                    if stream_buf:
+                        _clear_stream_line()
+                    return
+                stream_buf.append(chunk)
+                if not header_printed:
+                    sys.stdout.write("\nSage: ")
+                    header_printed = True
+                sys.stdout.write(chunk)
+                sys.stdout.flush()
+
+            def _clear_stream_line() -> None:
+                sys.stdout.write("\r\033[K")
+                for _ in range(len("".join(stream_buf)) // 80 + 1):
+                    sys.stdout.write("\033[A\033[K")
+                sys.stdout.flush()
+
+            decision = await chat_agent_decide(
+                user_msg, config=config, chat_history=chat_history,
+                on_stream=on_stream,
+            )
 
             action = decision.get("action", "respond")
 
             if action == "respond":
                 msg = decision.get("message", "")
-                console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
+                if not stream_buf:
+                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
+                else:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 
@@ -437,7 +482,7 @@ def evolve(
     console.print()
 
     def on_text(text: str) -> None:
-        console.print(text)
+        _format_emit(text)
 
     config = _build_config(model)
 
