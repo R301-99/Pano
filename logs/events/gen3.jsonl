@@ -1,1 +1,2 @@
 {"type": "evolve_start", "data": {"hint": "让Chat Agent的LLM回复实现流式输出：在chat_agent_decide中使用litellm.acompletion(stream=True)，通过on_stream回调逐token输出到终端", "generation": 3}, "agent": "", "generation": 3, "ts": 1776221563.1474502}
+{"type": "evolve_end", "data": {"success": false, "reason": "reviewer_rejected"}, "agent": "", "generation": 3, "ts": 1776221908.9166908}
