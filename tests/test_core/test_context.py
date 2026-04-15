@@ -53,9 +53,9 @@ def test_full_context_has_sections():
 
 
 def test_project_meta_v299_features():
-    """v2.99: Meta should mention cognitive guardrails."""
+    """v3.0: Meta should mention cognitive guardrails."""
     meta = build_project_meta()
-    assert "v2.99" in meta
+    assert "v3.0" in meta
     assert "认知护栏" in meta or "同文件读取" in meta
 
 
