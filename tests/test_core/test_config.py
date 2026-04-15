@@ -13,7 +13,7 @@ def test_default_settings():
 def test_load_genome_config_defaults():
     config = load_genome_config()
     assert "agent" in config
-    assert config["agent"]["max_turns"] == 50
+    assert config["agent"]["max_turns"] == 80
 
 
 def test_load_genome_config_from_file():
@@ -58,13 +58,13 @@ def test_reviewer_config_defaults():
 def test_tool_budget_config():
     """v2.98: tool_budget and error_threshold in config."""
     config = load_genome_config()
-    assert config["agent"]["tool_budget"] == 40
-    assert config["agent"]["error_threshold"] == 5
+    assert config["agent"]["tool_budget"] == 60
+    assert config["agent"]["error_threshold"] == 8
 
 
 def test_cognitive_guardrail_config():
     """v2.99: Cognitive guardrail thresholds in config."""
     config = load_genome_config()
-    assert config["agent"]["read_without_edit_threshold"] == 8
-    assert config["agent"]["same_file_read_limit"] == 5
+    assert config["agent"]["read_without_edit_threshold"] == 15
+    assert config["agent"]["same_file_read_limit"] == 25
     assert config["agent"]["read_ratio_warn"] == 0.70

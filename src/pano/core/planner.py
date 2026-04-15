@@ -28,14 +28,14 @@ PLANNER_SYSTEM = """\
 
 可用工具: read_file, edit_file, write_file, list_dir, search_in_file
 禁用工具: bash, web_search（进化模式下不可用）
-工具预算: 40 次调用（活跃编辑时自动扩展到 80）
+工具预算: 60 次调用（活跃编辑时自动扩展到 150）
 workspace: src/pano/（所有路径相对于此目录）
 
 **关键限制：**
-- 同一文件最多读取 5 次（edit_file 失败后计数会回退；可被 human-in-loop 放行）
-- 连续 8 次 read_file 无 edit_file 会触发强制警告
+- 同一文件最多读取 25 次（edit_file 失败后计数会回退；可被 human-in-loop 放行）
+- 连续 15 次 read_file 无 edit_file 会触发强制警告
 - 大文件（>300行）首次读取返回函数索引，需用 offset/limit
-- 连续错误达 5 次时系统会询问用户是否继续
+- 连续错误达 8 次时系统会询问用户是否继续
 
 **edit_file 支持两种模式：**
 1. search/replace: 精确匹配替换（适合小范围修改）
@@ -170,19 +170,19 @@ edit_file(path, replace="替换内容", lineno_start=起始行, lineno_end=结�
 **禁止凭记忆或猜测构造 edit_file 的 search 内容。**
 **search_in_file 不计入同文件读取限制，优先使用。**
 
-## 预算（40 次起步，活跃编辑时自动扩展到 80）
+## 预算（60 次起步，活跃编辑时自动扩展到 150）
 
 | 阶段 | 预算 | 说明 |
 |------|------|------|
-| 定位 | ≤8 次 | search_in_file + read_file |
-| 修改 | ≤25 次 | edit_file 执行修改 |
-| 验证 | ≤5 次 | read_file 确认修改 |
+| 定位 | ≤15 次 | search_in_file + read_file |
+| 修改 | ≤35 次 | edit_file 执行修改 |
+| 验证 | ≤10 次 | read_file 确认修改 |
 
 ## 系统护栏（软限制 + 用户确认）
 
-- 同一文件读取超过 5 次 → 询问用户是否继续（edit_file 失败后计数回退）
-- 连续 5 次错误 → 询问用户是否继续
-- 工具预算耗尽 → 询问用户是否追加 20 次
+- 同一文件读取超过 25 次 → 询问用户是否继续（edit_file 失败后计数回退）
+- 连续 8 次错误 → 询问用户是否继续
+- 工具预算耗尽 → 询问用户是否追加 30 次
 - .py 文件 edit_file 后自动语法校验，SyntaxError 自动回滚
 """
 
@@ -215,7 +215,12 @@ async def invoke_coder(
     """
     from pano.genome.agent import run
 
-    task = plan + _CODER_CONTRACT if evolution_mode else plan
+    task = plan
+    if evolution_mode:
+        task += _CODER_CONTRACT
+        file_index = _build_file_index(workspace)
+        if file_index:
+            task += file_index
 
     return await run(
         task,
@@ -226,3 +231,23 @@ async def invoke_coder(
         evolution_mode=evolution_mode,
         confirm_callback=confirm_callback,
     )
+
+
+def _build_file_index(workspace: str) -> str:
+    """Build a compact directory listing of the Coder's workspace."""
+    from pathlib import Path
+
+    ws = Path(workspace)
+    if not ws.exists():
+        return ""
+    lines: list[str] = []
+    for p in sorted(ws.rglob("*.py")):
+        rel = str(p.relative_to(ws))
+        try:
+            n_lines = len(p.read_text(encoding="utf-8").splitlines())
+        except OSError:
+            n_lines = 0
+        lines.append(f"  {rel} ({n_lines}L)")
+    if not lines:
+        return ""
+    return "\n## 项目文件索引（workspace 内所有 .py 文件）\n" + "\n".join(lines)

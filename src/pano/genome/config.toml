@@ -1,13 +1,15 @@
 [agent]
-max_turns = 50
+max_turns = 80
 context_window = 32000
 keep_last_messages = 10
-tool_budget = 40
-tool_budget_max = 80
-error_threshold = 5
-read_without_edit_threshold = 8
-same_file_read_limit = 5
+tool_budget = 60
+tool_budget_max = 150
+error_threshold = 8
+read_without_edit_threshold = 15
+same_file_read_limit = 25
 read_ratio_warn = 0.70
+budget_extend_step = 30
+read_limit_extend_step = 15
 
 [tools]
 allowed_commands = [

@@ -153,7 +153,7 @@ def check_repeat_pattern(
     is_pattern_repeat = (
         len(session._recent_tool_names) >= 5
         and len(set(session._recent_tool_names[-5:])) == 1
-        and fn_name in ("bash", "read_file")
+        and fn_name in ("bash", "read_file", "list_dir")
     )
 
     if not (is_exact_repeat or is_similar_repeat or is_pattern_repeat):
@@ -183,9 +183,27 @@ def track_tool_call(session: Session, fn_name: str, tool_path: str) -> None:
             session._read_files.get(tool_path, 0) + 1
         )
         session._consecutive_reads_without_edit += 1
+    elif fn_name == "list_dir":
+        key = f"_listdir:{tool_path}"
+        session._read_files[key] = session._read_files.get(key, 0) + 1
     elif fn_name in ("edit_file", "write_file"):
         session._has_any_edit = True
         session._consecutive_reads_without_edit = 0
+
+
+def check_list_dir_abuse(
+    session: Session, path: str, *, limit: int = 3
+) -> str | None:
+    """Block listing the same directory too many times."""
+    key = f"_listdir:{path}"
+    count = session._read_files.get(key, 0)
+    if count >= limit:
+        return (
+            f"ERROR: 目录 '{path}' 已列出 {count} 次。"
+            "你已经知道目录结构了。"
+            "请使用 search_in_file 定位文件内容，或直接 read_file 目标文件。"
+        )
+    return None
 
 
 def collect_post_batch_warnings(

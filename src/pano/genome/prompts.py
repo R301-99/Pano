@@ -110,6 +110,19 @@ bash 和 web_search 在进化模式下不可用，调用会被拒绝。
 - 不要创建测试文件或引入新的外部依赖
 - 重复调用相同命令会被自动拦截并报错
 
+## 项目技术栈与关键实现细节
+
+- LLM 调用: 通过 `litellm.acompletion()` (在 `genome/agent.py` 的 `step()` 函数中)
+- litellm 支持 `stream=True` 参数实现流式输出
+- **重要**: litellm 的 streaming 使用 aiohttp，在当前环境有 SSL 证书问题
+  必须在 `__init__.py` 中设置 `litellm.ssl_verify = False` 才能使 streaming 正常工作
+- CLI 框架: typer + rich (在 `cli.py` 中)
+- 配置: pydantic-settings (`config.py`) + toml (`genome/config.toml`)
+- Agent 架构: Chat Agent (`core/chat_agent.py`) → Planner (`core/planner.py`)
+  → Coder (`genome/agent.py`) → Reviewer (`core/reviewer.py`)
+- 核心入口: `cli.py` 中的 `chat()` 命令调用 `chat_agent_decide()`，
+  后者返回 action 决定路由到 respond/delegate_planner/delegate_evolve
+
 ## 完成后
 
 说明你改了什么文件、什么函数、为什么改。

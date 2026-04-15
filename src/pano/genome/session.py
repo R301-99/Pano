@@ -60,8 +60,34 @@ class Session:
             return default
         result = self.confirm_callback(prompt)
         if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-            return bool(await result)
-        return bool(result)
+            result = await result
+        if isinstance(result, bool):
+            return result
+        s = str(result).strip().lower()
+        return s in ("y", "yes", "是") if s else default
+
+    async def confirm_with_count(
+        self, prompt: str, *, default: int = 0,
+    ) -> int:
+        """Ask human for a count (e.g. how many extra calls to allow).
+
+        Returns: int — the number chosen, 0 means reject.
+        """
+        if self.confirm_callback is None:
+            return default
+        result = self.confirm_callback(prompt)
+        if asyncio.iscoroutine(result) or asyncio.isfuture(result):
+            result = await result
+        if isinstance(result, bool):
+            return default if result else 0
+        if isinstance(result, int):
+            return result
+        s = str(result).strip()
+        if s.isdigit():
+            return int(s)
+        if s.lower() in ("y", "yes", "是"):
+            return default
+        return 0
 
     def to_result(self, *, abandoned: bool = False) -> dict[str, Any]:
         """Serialize session state to the standard result dict."""

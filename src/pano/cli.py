@@ -194,14 +194,19 @@ def chat(
     _quit_words = {"quit", "exit", "bye", "退出", "再见", "q"}
 
     def _cli_confirm(prompt: str) -> bool:
-        """Synchronous human-in-the-loop confirmation via CLI."""
+        """Synchronous human-in-the-loop confirmation via CLI.
+
+        Returns the raw answer string so confirm_with_count can parse
+        numeric input while confirm() still treats it as bool-like.
+        """
         try:
             answer = console.input(
-                f"\n[bold yellow]⚠ {prompt}[/bold yellow] [dim](y/N)[/dim] "
-            ).strip().lower()
-            return answer in ("y", "yes", "是")
+                f"\n[bold yellow]⚠ {prompt}[/bold yellow] "
+                "[dim](y/N/数字)[/dim] "
+            ).strip()
+            return answer
         except (EOFError, KeyboardInterrupt):
-            return False
+            return ""
 
     async def _run() -> None:
         from pano.core.chat_agent import chat_agent_decide
@@ -244,6 +249,7 @@ def chat(
                     model=model,
                     config=config,
                     on_text=on_tool,
+                    confirm_callback=_cli_confirm,
                 )
                 console.print(
                     f"\n[bold green]Coder 完成:[/bold green] {output}"
@@ -291,13 +297,16 @@ async def _run_planner_coder(
     model: str,
     config: dict,
     on_text: Any = None,
+    confirm_callback: Any = None,
 ) -> str:
     """Planner designs plan, then invokes Coder. Returns Coder output."""
+    from pano import PROJECT_ROOT
     from pano.core.planner import invoke_coder, plan_task
 
     console.print("[dim] [planner] 设计方案中...[/dim]")
     plan = await plan_task(
         task=task, task_context=task_context, config=config,
+        is_evolution=True,
     )
     if plan and plan != task:
         preview = plan[:100].replace("\n", " ")
@@ -312,11 +321,14 @@ async def _run_planner_coder(
         if text.startswith("  →"):
             console.print(f"[dim]{text}[/dim]")
 
+    coder_workspace = str(PROJECT_ROOT / "src" / "pano")
+
     result = await invoke_coder(
         plan=plan,
         config=config,
-        workspace=workspace,
+        workspace=coder_workspace,
         on_text=on_coder,
+        confirm_callback=confirm_callback,
     )
 
     output = result.get("output", "")

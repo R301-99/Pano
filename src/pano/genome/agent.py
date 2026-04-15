@@ -17,6 +17,7 @@ from pano.core.events import bus_emit
 from pano.genome.compress import compress_messages
 from pano.genome.guardrails import (
     DEFAULT_TOOL_BUDGET,
+    check_list_dir_abuse,
     check_repeat_pattern,
     check_same_file_reads,
     collect_post_batch_warnings,
@@ -82,18 +83,20 @@ async def step(session: Session) -> StepResult:
                 f" → {tool_budget}"
             )
 
+    budget_step = agent_cfg.get("budget_extend_step", 30)
+
     if session.tool_calls_count >= tool_budget:
-        extend = await session.confirm(
+        extend = await session.confirm_with_count(
             f"工具预算已用完 ({session.tool_calls_count}/{tool_budget})，"
-            "是否追加 20 次？",
-            default=False,
+            f"追加多少次？(默认{budget_step}, 0=停止)",
+            default=budget_step,
         )
-        if extend:
-            new_budget = min(tool_budget + 20, budget_max)
+        if extend and extend > 0:
+            new_budget = min(tool_budget + extend, budget_max)
             agent_cfg["tool_budget"] = new_budget
             tool_budget = new_budget
             if session.on_text:
-                session.on_text(f"  [budget] 用户确认追加 → {tool_budget}")
+                session.on_text(f"  [budget] 追加 +{extend} → {tool_budget}")
         else:
             if not session._has_any_edit:
                 session._failure_reason = "budget_exhausted_no_edit"
@@ -168,20 +171,22 @@ async def step(session: Session) -> StepResult:
             tool_path = args.get("path", "")
             track_tool_call(session, fn.name, tool_path)
 
-            # Same-file read limit (evolution mode) — soft limit with confirm
+            read_limit_step = agent_cfg.get("read_limit_extend_step", 15)
+
             if fn.name == "read_file" and session.evolution_mode:
                 block_msg = check_same_file_reads(
                     session, tool_path, limit=same_file_limit
                 )
                 if block_msg:
-                    allow = await session.confirm(
+                    extra = await session.confirm_with_count(
                         f"文件 '{tool_path}' 已读取 "
                         f"{session._read_files.get(tool_path, 0)} 次，"
-                        "是否允许继续读取？",
-                        default=False,
+                        f"追加多少次读取额度？(默认{read_limit_step}, 0=阻止)",
+                        default=read_limit_step,
                     )
-                    if allow:
-                        pass  # proceed normally
+                    if extra and extra > 0:
+                        same_file_limit += extra
+                        agent_cfg["same_file_read_limit"] = same_file_limit
                     else:
                         session.messages.append({
                             "role": "tool",
@@ -191,6 +196,20 @@ async def step(session: Session) -> StepResult:
                         session.errors_count += 1
                         session._consecutive_errors += 1
                         continue
+
+            if fn.name == "list_dir":
+                listdir_msg = check_list_dir_abuse(
+                    session, tool_path, limit=3,
+                )
+                if listdir_msg:
+                    session.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": listdir_msg,
+                    })
+                    session.errors_count += 1
+                    session._consecutive_errors += 1
+                    continue
 
             # Repeat detection
             repeat_msg = check_repeat_pattern(session, fn.name, args, tool_path)
