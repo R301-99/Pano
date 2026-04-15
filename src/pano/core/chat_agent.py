@@ -22,6 +22,8 @@ from typing import Any
 
 import litellm
 
+litellm.ssl_verify = False
+
 from pano.core.context import build_full_context
 
 CHAT_AGENT_SYSTEM = """\
@@ -159,7 +161,8 @@ async def chat_agent_decide(
                         piece = delta.content
                         if piece:
                             full_response += piece
-                            on_stream(piece)
+                            if on_stream is not None:
+                                on_stream(piece)
             content = full_response
         else:
             response = await litellm.acompletion(
