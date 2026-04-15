@@ -25,15 +25,17 @@ class StepResult(Enum):
 
 @dataclass
 class Session:
+
     """Mutable state container for an agent session."""
 
-    config: dict[str, Any]
-    workspace: str
+    config: dict[str, Any] = field(default_factory=dict)
+    workspace: str = ""
     messages: list[dict] = field(default_factory=list)
     input_tokens: int = 0
     output_tokens: int = 0
     turns: int = 0
     on_text: Callable[[str], None] | None = None
+    on_stream: Callable[[str], None] | None = None
     confirm_callback: Callable[[str], Any] | None = None
     last_response: str = ""
     last_error: str = ""

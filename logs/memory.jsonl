@@ -74,3 +74,4 @@
 {"timestamp": "2026-04-15T05:18:05.705660+00:00", "source": "evolve", "content": "Gen8 进化失败并回滚 | 目标: 进化出你的流式输出能力 | Coder未执行edit"}
 {"timestamp": "2026-04-15T05:25:24.303109+00:00", "source": "chat", "content": "用户: 你好; 给我进化出你的流式输出能力; 你好 | 回复: [进化触发] hint=进化出你的流式输出能力; 你好！我是 Pano 系统的 Chat Agent —— 你的自进化 coding agent 的统一入口与认知中枢。我"}
 {"timestamp": "2026-04-15T05:28:25.723899+00:00", "source": "evolve", "content": "Gen9 进化失败并回滚 | 目标: 完整实现 Chat Agent 的健壮流式输出能力 | Coder未执行edit"}
+{"timestamp": "2026-04-15T05:48:09.644118+00:00", "source": "planner-plan", "content": "Gen10 规划(待执行): ### 任务理解   在 `genome/session.py` 的 `Session` 类中**安全添加 `on_stream: Callable[[str], None] | None = None` 实例属性**，作为统一的流式回调通道，供 `chat_agent_decide`、`agent.step()` 等调用方注入 —— **不修改任何其他文件，不触发 SSL 设置、不碰流式逻辑、不"}
