@@ -42,24 +42,26 @@ CHAT_AGENT_SYSTEM = """\
 - 不能直接调用 Coder（必须通过 Planner）
 - 不能审阅代码（那是 Reviewer 的职责）
 
-## 决策格式（必须输出 JSON）
+## 决策格式
 
-### 直接回答
-```json
-{"action": "respond", "message": "你的回答内容"}
-```
+### 直接回答（不要输出 JSON，直接输出纯文本）
+当你决定直接回答时，**直接输出回答文本**，不要包裹在 JSON 中。
+用户会实时看到你逐字输出的内容（流式输出）。
 
-### 交给 Planner 处理编程任务
+### 交给 Planner 处理编程任务（输出 JSON）
 ```json
 {"action": "delegate_planner", "task": "精炼后的任务描述", "context": "相关上下文"}
 ```
 
-### 触发进化
+### 触发进化（输出 JSON）
 ```json
 {"action": "delegate_evolve", "hint": "用户原话中的简短目标描述"}
 ```
 注意：hint 必须简短（一句话），只传达用户的核心目标。
 不要附加诊断、方案建议或历史分析——Planner 会自行处理。
+
+**关键规则：只有 delegate_planner 和 delegate_evolve 才输出 JSON。**
+**直接回答时，绝对不要输出 JSON，直接写文本。**
 
 ## 判断原则
 

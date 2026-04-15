@@ -24,10 +24,11 @@ if sys.platform == "win32":
     except Exception:
         pass
 
+import threading
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
-import threading
 
 
 class StreamingRenderer:
@@ -276,6 +277,8 @@ def chat(
             return ""
 
     async def _run() -> None:
+        import sys
+
         from pano.core.chat_agent import chat_agent_decide
 
         chat_history: list[dict] = []
@@ -290,16 +293,52 @@ def chat(
             if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            with console.status("[dim]思考中...[/dim]", spinner="dots"):
-                decision = await chat_agent_decide(
-                    user_msg, config=config, chat_history=chat_history,
-                )
+            streamed_pieces: list[str] = []
+            is_json = False
+            header_done = False
+
+            def _on_stream(piece: str) -> None:
+                nonlocal is_json, header_done
+                streamed_pieces.append(piece)
+                if not header_done:
+                    so_far = "".join(streamed_pieces).lstrip()
+                    if len(so_far) < 3:
+                        return
+                    if so_far.startswith(("{", "```")):
+                        is_json = True
+                        return
+                    console.print("\n[bold cyan]Sage:[/bold cyan] ", end="")
+                    sys.stdout.write(so_far)
+                    sys.stdout.flush()
+                    header_done = True
+                    return
+                if not is_json:
+                    sys.stdout.write(piece)
+                    sys.stdout.flush()
+
+            status = console.status("[dim]思考中...[/dim]", spinner="dots")
+            status.start()
+
+            def _stream_cb(piece: str) -> None:
+                status.stop()
+                _on_stream(piece)
+
+            decision = await chat_agent_decide(
+                user_msg, config=config, chat_history=chat_history,
+                on_stream=_stream_cb,
+            )
+
+            status.stop()
 
             action = decision.get("action", "respond")
 
             if action == "respond":
                 msg = decision.get("message", "")
-                console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
+                if header_done:
+                    sys.stdout.write("\n")
+                    sys.stdout.flush()
+                else:
+                    console.print(f"\n[bold cyan]Sage:[/bold cyan] {msg}")
                 chat_history.append({"role": "user", "content": user_msg})
                 chat_history.append({"role": "assistant", "content": msg})
 

@@ -1,0 +1,1 @@
+{"type": "evolve_start", "data": {"hint": "在genome/session.py的Session类中添加on_stream属性(Callable[[str],None]|None=None)", "generation": 10}, "agent": "", "generation": 10, "ts": 1776232068.354412}
