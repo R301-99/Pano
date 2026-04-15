@@ -1,0 +1,1 @@
+{"type": "evolve_start", "data": {"hint": "为 cli.py 实现真正的流式输出：逐 token 渲染，支持 backspace/overprint，兼容 rich 且不卡顿", "generation": 7}, "agent": "", "generation": 7, "ts": 1776223477.2945971}

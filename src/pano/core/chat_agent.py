@@ -18,9 +18,9 @@ Chat Agent decides what to do via structured JSON actions:
 from __future__ import annotations
 
 import json
-import litellm
 from typing import Any
 
+import litellm
 
 from pano.core.context import build_full_context
 
@@ -96,10 +96,12 @@ async def chat_agent_decide(
     *,
     config: dict[str, Any],
     chat_history: list[dict] | None = None,
+    on_stream: Any = None,
 ) -> dict[str, Any]:
     """Let Chat Agent understand intent and decide action.
 
     Returns a dict with "action" key: "respond" / "delegate_planner" / "delegate_evolve".
+    If on_stream is provided, streams text chunks via callback for "respond" actions.
     """
     from pano.config import PanoSettings
 

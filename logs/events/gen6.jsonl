@@ -96,3 +96,4 @@
 {"type": "phase", "data": {"name": "reviewer", "status": "start"}, "agent": "reviewer", "generation": 6, "ts": 1776222444.594539}
 {"type": "llm_call_start", "data": {"model": "dashscope/qwen-plus", "message_count": 2, "turn": 0}, "agent": "agent", "generation": 6, "ts": 1776222456.111868}
 {"type": "llm_call_end", "data": {"model": "dashscope/qwen-plus", "latency_ms": 811, "prompt_tokens": 2336, "completion_tokens": 1}, "agent": "", "generation": 6, "ts": 1776222456.923043}
+{"type": "evolve_end", "data": {"success": true, "generation": 6}, "agent": "", "generation": 6, "ts": 1776222457.1256268}
