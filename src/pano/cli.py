@@ -293,35 +293,6 @@ def chat(
             if not user_msg or user_msg.lower() in _quit_words:
                 break
 
-            streamed_pieces: list[str] = []
-            is_json = False
-            header_done = False
-
-            def _on_stream(piece: str) -> None:
-                nonlocal is_json, header_done
-                streamed_pieces.append(piece)
-                if not header_done:
-                    so_far = "".join(streamed_pieces).lstrip()
-                    if len(so_far) < 3:
-                        return
-                    if so_far.startswith(("{", "```")):
-                        is_json = True
-                        return
-                    console.print("\n[bold cyan]Sage:[/bold cyan] ", end="")
-                    sys.stdout.write(so_far)
-                    sys.stdout.flush()
-                    header_done = True
-                    return
-                if not is_json:
-                    sys.stdout.write(piece)
-                    sys.stdout.flush()
-
-            status = console.status("[dim]思考中...[/dim]", spinner="dots")
-            status.start()
-
-            def _stream_cb(piece: str) -> None:
-                status.stop()
-                _on_stream(piece)
 
             decision = await chat_agent_decide(
                 user_msg, config=config, chat_history=chat_history,
@@ -354,7 +325,7 @@ def chat(
                     workspace=workspace,
                     model=model,
                     config=config,
-                    on_text=on_tool,
+                on_stream=stream_output,
                     confirm_callback=_cli_confirm,
                 )
                 console.print(
