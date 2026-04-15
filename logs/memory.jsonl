@@ -64,3 +64,4 @@
 {"timestamp": "2026-04-15T02:45:51.105926+00:00", "source": "evolve", "content": "Gen1 进化失败并回滚 | 目标: 为pano的cli实现流式输出效果 | Coder未执行edit"}
 {"timestamp": "2026-04-15T02:51:21.962054+00:00", "source": "evolve", "content": "Gen2 进化失败并回滚 | 目标: 让Chat Agent的LLM回复实现流式输出：在chat_agent_decide中使用litellm.acompletion(stream=True)，通过"}
 {"timestamp": "2026-04-15T03:04:35.599875+00:00", "source": "evolve", "content": "Gen5 进化失败并回滚 | 目标: 在core/chat_agent.py的chat_agent_decide函数中实现LLM流式输出:\n1. 添加on_stream参数(可选回调函数)\n2. 当"}
+{"timestamp": "2026-04-15T03:06:15.529636+00:00", "source": "planner-plan", "content": "Gen6 规划(待执行): ### 任务理解   在 `core/chat_agent.py` 的 `chat_agent_decide` 函数中**安全、健壮地实现流式 LLM 输出支持**：添加可选 `on_stream: Callable[[str], None] | None` 参数；当提供时，使用 `litellm.acompletion(stream=True)` + `async for chunk in re"}

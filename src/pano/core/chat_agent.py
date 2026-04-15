@@ -18,9 +18,9 @@ Chat Agent decides what to do via structured JSON actions:
 from __future__ import annotations
 
 import json
+import litellm
 from typing import Any
 
-import litellm
 
 from pano.core.context import build_full_context
 
@@ -139,13 +139,32 @@ async def chat_agent_decide(
     messages.append({"role": "user", "content": user_message})
 
     try:
-        response = await litellm.acompletion(
-            model=resolved["model"],
-            messages=messages,
-            api_key=resolved["api_key"],
-            api_base=resolved["api_base"],
-        )
-        content = response.choices[0].message.content or ""
+        if on_stream is not None:
+            response = await litellm.acompletion(
+                model=resolved['model'],
+                messages=messages,
+                api_key=resolved['api_key'],
+                api_base=resolved['api_base'],
+                stream=True,
+            )
+            full_response = ""
+            async for chunk in response:
+                if hasattr(chunk, 'choices') and chunk.choices:
+                    delta = chunk.choices[0].delta
+                    if hasattr(delta, 'content') and delta.content is not None:
+                        piece = delta.content
+                        if piece:
+                            full_response += piece
+                            on_stream(piece)
+            content = full_response
+        else:
+            response = await litellm.acompletion(
+                model=resolved['model'],
+                messages=messages,
+                api_key=resolved['api_key'],
+                api_base=resolved['api_base'],
+            )
+            content = response.choices[0].message.content or ""
         return _parse_chat_action(content, user_message)
     except Exception as e:
         return {
