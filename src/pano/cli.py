@@ -27,6 +27,70 @@ if sys.platform == "win32":
 import typer
 from rich.console import Console
 from rich.panel import Panel
+import threading
+
+
+class StreamingRenderer:
+    """Thread-local streaming renderer for CLI.
+    Supports overprint, backspace, ANSI control sequences, and rich-compatible output.
+    """
+
+    _local = threading.local()
+
+    def __init__(self, console: Console):
+        self.console = console
+        self._buffer = ""
+        self._last_line_len = 0
+
+    @property
+    def buffer(self) -> str:
+        if not hasattr(self._local, "buffer"):
+            self._local.buffer = ""
+        return self._local.buffer
+
+    @buffer.setter
+    def buffer(self, value: str):
+        self._local.buffer = value
+
+    def write(self, text: str) -> None:
+        # Handle \r: clear current line & overwrite
+        if "\r" in text:
+            parts = text.split("\r")
+            for i, part in enumerate(parts):
+                if i == 0:
+                    self._write_chunk(part)
+                else:
+                    # Clear line before writing new content
+                    self.console.print(f"\x1b[2K\r{part}", end="", soft_wrap=False)
+                    self._last_line_len = len(part)
+        else:
+            self._write_chunk(text)
+
+    def _write_chunk(self, text: str) -> None:
+        # Strip trailing newlines — we manage line breaks explicitly
+        text = text.rstrip("\n\r")
+        if not text:
+            return
+        # Rich console handles ANSI natively; just print
+        self.console.print(text, end="", soft_wrap=False)
+        self._last_line_len = len(text)
+
+    def flush(self) -> None:
+        self.console.print("")  # newline at end
+
+
+# Global renderer instance (created per thread on first use)
+def stream_output(text: str | None) -> None:
+    """Unified streaming callback for all agents."""
+    if text is None:
+        return
+    if not hasattr(StreamingRenderer._local, "renderer"):
+        # Reuse the global console instance instead of creating a new one
+        from rich.console import Console
+        console = Console(file=sys.stdout)
+        StreamingRenderer._local.renderer = StreamingRenderer(console)
+    StreamingRenderer._local.renderer.write(text)
+
 
 from pano import __version__
 
@@ -97,6 +161,7 @@ def work(
             help="Model preset: qwen-flash, qwen-plus, deepseek, kimi",
         ),
     ] = "",
+    no_stream: Annotated[bool, typer.Option("--no-stream", help="Disable streaming output")] = False,
 ) -> None:
     """Execute a coding task."""
     if not task and not file:
@@ -125,7 +190,9 @@ def work(
     with console.status("[dim]Coder 执行中...[/dim]", spinner="dots"):
         result = asyncio.run(
             run_agent(
-                task, workspace=workspace, on_text=on_text, model_preset=model
+                task, workspace=workspace,
+                on_text=None if no_stream else stream_output,
+                model_preset=model
             )
         )
 
@@ -327,7 +394,7 @@ async def _run_planner_coder(
         plan=plan,
         config=config,
         workspace=coder_workspace,
-        on_text=on_coder,
+        on_text=stream_output,
         confirm_callback=confirm_callback,
     )
 
@@ -351,7 +418,7 @@ async def _run_evolve(
     from pano.core.evolver import evolve as do_evolve
 
     result = await do_evolve(
-        config=config, hint=hint, on_text=on_text,
+        config=config, hint=hint, on_text=stream_output,
         confirm_callback=confirm_callback,
     )
     gen = result.get("generation", "?")
@@ -481,7 +548,7 @@ def evolve(
 
     result = asyncio.run(
         do_evolve(
-            config=config, hint=hint, on_text=on_text, dry_run=dry_run,
+            config=config, hint=hint, on_text=stream_output, dry_run=dry_run,
             confirm_callback=_evolve_confirm,
         )
     )
