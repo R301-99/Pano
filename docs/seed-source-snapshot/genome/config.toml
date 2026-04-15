@@ -1,0 +1,30 @@
+[agent]
+max_turns = 80
+context_window = 32000
+keep_last_messages = 10
+tool_budget = 60
+tool_budget_max = 150
+error_threshold = 8
+read_without_edit_threshold = 15
+same_file_read_limit = 25
+read_ratio_warn = 0.70
+budget_extend_step = 30
+read_limit_extend_step = 15
+
+[tools]
+allowed_commands = [
+    "python", "python3", "cat", "ls", "echo", "pip", "pytest", "git",
+    "grep", "head", "tail", "wc", "find", "sort", "diff",
+    "rm", "mkdir", "cp", "mv", "touch", "chmod",
+    "ruff", "uv",
+]
+command_timeout = 30
+
+[evolution]
+max_attempts = 3
+recent_log_count = 5
+recent_work_log_count = 3
+
+[reviewer]
+enabled = true
+model_preset = "qwen-plus"

@@ -92,3 +92,4 @@
 {"type": "phase", "data": {"name": "reviewer", "status": "start"}, "agent": "reviewer", "generation": 13, "ts": 1776233833.069715}
 {"type": "llm_call_start", "data": {"model": "dashscope/qwen-plus", "message_count": 2, "turn": 0}, "agent": "agent", "generation": 13, "ts": 1776233837.821279}
 {"type": "llm_call_end", "data": {"model": "dashscope/qwen-plus", "latency_ms": 635, "prompt_tokens": 2445, "completion_tokens": 1}, "agent": "", "generation": 13, "ts": 1776233838.456624}
+{"type": "evolve_end", "data": {"success": true, "generation": 13}, "agent": "", "generation": 13, "ts": 1776233838.6376262}
