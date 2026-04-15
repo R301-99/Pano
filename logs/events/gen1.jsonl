@@ -1,1 +1,2 @@
 {"type": "evolve_start", "data": {"hint": "为pano的cli实现流式输出效果", "generation": 1}, "agent": "", "generation": 1, "ts": 1776221094.7852778}
+{"type": "evolve_end", "data": {"success": false, "reason": "no_edit"}, "agent": "", "generation": 1, "ts": 1776221151.106297}
