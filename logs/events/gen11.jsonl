@@ -1,0 +1,1 @@
+{"type": "evolve_start", "data": {"hint": "让 chat_agent_decide 使用 stream=True 和 on_stream 实现实时 token 分发", "generation": 11}, "agent": "", "generation": 11, "ts": 1776233159.38062}
