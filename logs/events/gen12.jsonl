@@ -1,1 +1,2 @@
 {"type": "evolve_start", "data": {"hint": "改造 cli.py，使其订阅 session.on_stream 并实时 flush 到 stdout，支持 backspace/overprint", "generation": 12}, "agent": "", "generation": 12, "ts": 1776233610.301715}
+{"type": "evolve_end", "data": {"success": false, "reason": "no_edit"}, "agent": "", "generation": 12, "ts": 1776233690.292927}
